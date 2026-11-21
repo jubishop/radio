@@ -3,8 +3,7 @@ import RadioCore
 import Testing
 
 /// Jev judges each held-back song's candidates: it adds the song when it's
-/// sure, suggests a candidate when it's fairly sure, and otherwise leaves the
-/// song for review.
+/// fairly sure, and otherwise leaves the song for review.
 @Suite struct JevTests {
     /// Seen 2026-10-15: the feed misspelled Missy Elliott.
     @Test func aHeldSongJevIsSureOfIsAdded() async throws {
@@ -26,7 +25,9 @@ import Testing
         #expect(reviewed.catalog?.name == "Get Ur Freak On")
     }
 
-    @Test func aLikelyPickIsSuggestedAndAnUnlikelyOneIsNot() async throws {
+    /// The user asked on 2026-11-21 for Jev's fairly sure picks, once only
+    /// suggested, to be added without review.
+    @Test func aFairlyLikelyPickIsAddedAndAnUnlikelyOneWaitsForReview() async throws {
         let harness = try Harness()
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
@@ -37,12 +38,13 @@ import Testing
         harness.play("Nirvana", "Lake Of Fire", minutesAgo: 5)
         harness.play("Incubus", "I Wish You Were Here")
 
-        _ = try await harness.radio.run()
+        let report = try await harness.radio.run().sync
 
-        let held = try await harness.radio.heldSongs()
-        #expect(held.first { $0.artist == "Nirvana" }?.suggestion == JevSuggestion(candidate: 0, score: 0.6))
-        #expect(held.first { $0.artist == "Incubus" }?.suggestion == nil)
-        #expect(harness.music.playlists().isEmpty)
+        #expect(report.jevMatched == 1)
+        #expect(try await harness.radio.heldSongs().map(\.artist) == ["Incubus"])
+        #expect(harness.music.playlists()["Radio"] == ["Lake of Fire (Live Acoustic)"])
+        let reviewed = try #require(try await harness.radio.reviewedSongs().first)
+        #expect(reviewed.decision == .jev(score: 0.6, model: "jev-1.14.0"))
     }
 
     @Test func eachHeldSongIsJudgedOnce() async throws {
@@ -138,7 +140,7 @@ import Testing
             "DELETE FROM playlist_tracks WHERE playlist = 'unheard'", "DELETE FROM playlists WHERE kind = 'unheard'",
             "PRAGMA user_version = 8",
         ], in: harness.home)
-        harness.jev.score("Lake of Fire (Live Acoustic)", 0.79)
+        harness.jev.score("Lake of Fire (Live Acoustic)", 0.5)
         let clock = harness.clock
         let upgraded = try Radio(
             home: harness.home, http: harness.http, sources: [AudacySource(http: harness.http)],
@@ -149,7 +151,6 @@ import Testing
         _ = try await upgraded.sync()
 
         let held = try await upgraded.heldSongs()
-        #expect(held.first { $0.title == "Lake Of Fire" }?.suggestion == JevSuggestion(candidate: 0, score: 0.79))
         #expect(held.first { $0.title == "Lake Of Fire" }?.candidates.first?.isrc != nil)
         #expect(held.first { $0.title == "Come As You Are" }?.candidates.first?.isrc == nil)
         #expect(FakeJev.askedTitles(harness.http) == ["Lake Of Fire", "Come As You Are", "Lake Of Fire"])

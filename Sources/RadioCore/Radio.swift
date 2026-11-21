@@ -26,7 +26,7 @@ public struct PlaylistChanges: Equatable, Sendable {
 public struct SyncReport: Sendable {
     public var skippedReason: String?
     public var matched = 0
-    /// Held songs Jev was sure of, added without review.
+    /// Held songs Jev was fairly sure of, added without review.
     public var jevMatched = 0
     public var held = 0
     /// Changes by playlist name.
@@ -125,11 +125,9 @@ public actor Radio {
     static let nudgeInterval: TimeInterval = 24 * 60 * 60
     /// Apple Music candidates kept for each held song, for Jev and review.
     static let storedCandidates = 10
-    /// Jev adds a held song when it scores a candidate at least this high,
-    /// and suggests one scored at least `jevSuggestScore`. The user chose
-    /// both on 2026-10-15; see docs/design.md.
-    static let jevAddScore = 0.9
-    static let jevSuggestScore = 0.6
+    /// Jev adds a held song when it scores a candidate at least this high.
+    /// The user chose it on 2026-11-21; see docs/design.md.
+    static let jevAddScore = 0.6
 
     public init(
         home: RadioHome,
@@ -325,10 +323,10 @@ public actor Radio {
     }
 
     /// Asks Jev about each held song it hasn't judged, offering one copy of
-    /// each recording among its candidates. When Jev is sure of a recording,
-    /// Radio adds its explicit copy, or else its first in Apple's search
-    /// order, usually the original release; otherwise it records that copy
-    /// as Jev's pick for review. When an answer names a newer model, held
+    /// each recording among its candidates. When Jev is fairly sure of a
+    /// recording, Radio adds its explicit copy, or else its first in Apple's
+    /// search order, usually the original release; otherwise the song waits
+    /// for review. When an answer names a newer model, held
     /// songs judged by an older one are asked about once more; Radio follows
     /// the newest model, and learns of one only from an answer. After a
     /// failure, the rest wait for the next sync.

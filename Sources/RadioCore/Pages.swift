@@ -281,8 +281,8 @@ enum Pages {
         }
     }
 
-    /// Songs that need the user come first, with Jev's suggestion, then
-    /// every decision Jev or the user made, newest first, each with an undo.
+    /// Songs that need the user come first, then every decision Jev or the
+    /// user made, newest first, each with an undo.
     /// The user asked for this order on 2026-10-15.
     static func review(_ songs: [HeldSong], reviewed: [ReviewedSong], message: String?) -> String {
         var body = "<header><p><a href=\"/\">← Radio</a></p><h1>Review</h1>"
@@ -309,8 +309,7 @@ enum Pages {
     }
 
     /// The daily reminder's email, as plain text and HTML: every song
-    /// waiting for review, with Jev's suggestion, and a link to the review
-    /// page.
+    /// waiting for review, and a link to the review page.
     static func reviewEmail(_ songs: [HeldSong], summary: String, reviewURL: String) -> (text: String, html: String) {
         let them = songs.count == 1 ? "it" : "them"
         var text = "\(summary)\n\nReview \(them) at \(reviewURL).\n"
@@ -320,13 +319,7 @@ enum Pages {
             let details = "\(plays) on \(song.stations.joined(separator: ", ")) · last \(displayTime(song.lastPlayedAt))"
             text += "\n• \(song.artist) – \(song.title)\n  \(details)\n"
             items += "<li style=\"margin:0 0 12px\"><strong>\(escape(song.artist)) – \(escape(song.title))</strong>"
-                + "<br><span style=\"color:#656d76\">\(escape(details))</span>"
-            if let suggestion = song.suggestion {
-                let pick = song.candidates[suggestion.candidate]
-                text += "  Jev suggests \(pick.artistName) – \(pick.name), from \(pick.albumName)\n"
-                items += "<br>Jev suggests \(link(pick.url, "\(pick.artistName) – \(pick.name)")), from \(escape(pick.albumName))"
-            }
-            items += "</li>"
+                + "<br><span style=\"color:#656d76\">\(escape(details))</span></li>"
         }
         let html = """
             <!doctype html>
@@ -341,8 +334,7 @@ enum Pages {
         return (text, html)
     }
 
-    /// A held song with its first three candidates and Jev's pick; the rest
-    /// fold away.
+    /// A held song with its first three candidates; the rest fold away.
     private static func heldSong(_ song: HeldSong) -> String {
         let plays = "\(song.playCount) play\(song.playCount == 1 ? "" : "s")"
         var html = """
@@ -350,16 +342,11 @@ enum Pages {
               <h2>\(escape(song.artist)) – \(escape(song.title))</h2>
               <p class="meta">\(plays) on \(escape(song.stations.joined(separator: ", "))) · last \(escape(displayTime(song.lastPlayedAt))) · <code>radio match \(song.id)</code></p>
             """
-        if let suggestion = song.suggestion {
-            let candidate = song.candidates[suggestion.candidate]
-            html += "<p class=\"suggestion\">Jev suggests <strong>\(candidateLetter(suggestion.candidate))</strong>, "
-                + "\(escape(candidate.artistName)) – \(escape(candidate.name)) (\(score(suggestion.score)))</p>"
-        }
         if song.candidates.isEmpty {
             html += "<p class=\"empty\">No Apple Music candidates.</p>"
         } else {
-            let shown = song.candidates.indices.filter { $0 < 3 || $0 == song.suggestion?.candidate }
-            let more = song.candidates.indices.filter { !shown.contains($0) }
+            let shown = song.candidates.indices.prefix(3)
+            let more = song.candidates.indices.dropFirst(3)
             html += "<ol class=\"candidates\">" + shown.map { candidate(song, $0) }.joined() + "</ol>"
             if !more.isEmpty {
                 html += "<details><summary>\(more.count) more</summary><ol class=\"candidates\">"
@@ -378,17 +365,14 @@ enum Pages {
             """
     }
 
-    /// With a suggestion, only Jev's pick keeps the prominent button.
     private static func candidate(_ song: HeldSong, _ index: Int) -> String {
         let candidate = song.candidates[index]
         let explicit = candidate.isExplicit ? " <span class=\"badge\">explicit</span>" : ""
-        let isPick = song.suggestion?.candidate == index
-        let quiet = song.suggestion != nil && !isPick ? " class=\"quiet\"" : ""
         return """
             <li><form method="post" action="/review/\(song.id)/match">
               <input type="hidden" name="candidate" value="\(index)">
-              <button\(quiet)>Use \(candidateLetter(index))</button>
-              \(link(candidate.url, "\(candidate.artistName) – \(candidate.name)"))\(explicit)\(isPick ? " <span class=\"badge jev\">Jev's pick</span>" : "")
+              <button>Use \(candidateLetter(index))</button>
+              \(link(candidate.url, "\(candidate.artistName) – \(candidate.name)"))\(explicit)
               <span class="meta">\(escape(candidate.albumName))\(candidate.releaseDate.map { " · " + escape(String($0.prefix(4))) } ?? "")</span>
             </form></li>
             """
@@ -538,8 +522,6 @@ enum Pages {
         .problem, .notice { padding: 8px 12px; border-radius: 8px; }
         .problem { color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
         .notice { border-left: 3px solid var(--link); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--link) 10%, var(--card)); }
-        .suggestion { margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--jev) 10%, transparent); }
-        .suggestion strong { color: var(--jev); }
         .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
         @media (max-width: 720px) { .columns { grid-template-columns: 1fr; } }
         ol { list-style: none; padding: 0; margin: 0; } li { padding: 4px 0; border-top: 1px solid var(--line); }

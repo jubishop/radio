@@ -134,20 +134,6 @@ public struct HeldSong: Equatable, Sendable {
     public var lastPlayedAt: Date
     public var stations: [String]
     public var candidates: [CatalogSong]
-    /// Jev's pick, when it scored a candidate high enough to suggest.
-    public var suggestion: JevSuggestion?
-}
-
-/// A candidate Jev thinks is likely the recording the station played.
-public struct JevSuggestion: Equatable, Sendable {
-    /// The candidate's position (0 for `a`).
-    public var candidate: Int
-    public var score: Double
-
-    public init(candidate: Int, score: Double) {
-        self.candidate = candidate
-        self.score = score
-    }
 }
 
 /// A held-back song that Jev or the user has decided.
@@ -773,17 +759,9 @@ final class Store {
                 playCount: Int(row.int("play_count") ?? 0),
                 lastPlayedAt: parseISODate(row.string("last_played")!)!,
                 stations: (row.string("station_names") ?? "").split(separator: ",").map(String.init).sorted(),
-                candidates: song.candidates,
-                suggestion: Self.suggestion(row, candidates: song.candidates)
+                candidates: song.candidates
             )
         }
-    }
-
-    private static func suggestion(_ row: Row, candidates: [CatalogSong]) -> JevSuggestion? {
-        guard let pick = row.int("jev_pick").map(Int.init), candidates.indices.contains(pick),
-              let score = row.double("jev_score"), score >= Radio.jevSuggestScore
-        else { return nil }
-        return JevSuggestion(candidate: pick, score: score)
     }
 
     /// Held songs Jev hasn't judged, or judged with a model other than

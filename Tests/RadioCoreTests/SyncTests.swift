@@ -189,7 +189,7 @@ import Testing
         try await harness.radio.undo(songID: picked.id)
 
         let held = try #require(try await harness.radio.heldSongs().first)
-        #expect(held.id == picked.id && held.suggestion == nil)
+        #expect(held.id == picked.id)
         #expect(try await harness.radio.reviewedSongs().isEmpty)
         _ = try await harness.radio.match(songID: held.id, choice: .candidate(1))
         _ = try await harness.radio.sync()

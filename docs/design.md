@@ -627,7 +627,7 @@ Accepted 2026-10-15. Each sync asks TypeSafe's Jev about every
 held song it hasn't judged, with one Choice question: which of these
 recordings did the station play, or none of them? Held songs now keep the
 top ten Apple Music candidates instead of three. The review page shows three
-and folds the rest away, keeping Jev's pick in view.
+and folds the rest away.
 
 Before asking, Radio collapses copies of one recording into a single option,
 since search results often list a recording on its album, its single, and
@@ -636,11 +636,9 @@ lengths within three seconds, which also pairs a clean edit, whose ISRC
 differs, with its explicit original. A live or remixed copy must match the
 full title too, so a live take and a remix stay apart.
 
-- **Probability 0.9 or higher:** Radio adds that recording, as matched by
+- **Probability 0.6 or higher:** Radio adds that recording, as matched by
   Jev, using its explicit copy, or else its first in Apple's search order,
   which is usually the original release.
-- **From 0.6 up to 0.9:** the review page and `radio unmatched` show that copy
-  as Jev's suggestion.
 - **Below 0.6, or "none":** the song waits for review as before.
 
 Jev judges each held song once per model. Radio learns which model answered
@@ -666,6 +664,16 @@ only the options it needs. With copies collapsed, the Choice question added
 added no wrong song or trap in either, and used about a third of the tokens.
 The user chose it on 2026-10-15.
 
+Changed 2026-11-21. The user asked for Jev's suggestions to apply on their
+own, so the daily reminder covers only songs Jev can't place. Radio now adds
+what it once suggested, from 0.6 up to 0.9, and no longer suggests. The live
+record supported it: the user had matched all 11 songs Jev suggested by then
+to Jev's recording, one to another copy of it on the original album. The
+tradeoff is the evaluation's: on jev-1.14.0 the highest wrong option in a
+trap case scored 0.66, so Radio can now add a song when no candidate is
+right, and it announces no addition. The review page lists each one with an
+undo.
+
 The user also asked Radio to always use the newest model instead of a pinned
 version, so Radio sends `jev-preview`, TypeSafe's alias for its newest
 release, official or preview. `jev-latest`, the newest official release, was
@@ -682,12 +690,11 @@ review page.
 
 Accepted 2026-10-15. The user asked the review page to show everything Jev or
 they decided, so any of it can be undone, with what needs them at the top.
-From top to bottom, the page lists songs needing review, each with Jev's
-suggestion when it has one, then every song Jev or the user matched, newest
-decision first. Songs the user ignored, meaning never add and never ask
-again, are in that list too, so an ignore can be undone without Terminal. The
-user agreed to this the same day. Automatic matches aren't
-listed, since there were 539 of them.
+From top to bottom, the page lists songs needing review, then every song
+Jev or the user matched, newest decision first. Songs the user ignored,
+meaning never add and never ask again, are in that list too, so an ignore can
+be undone without Terminal. The user agreed to this the same day. Automatic
+matches aren't listed, since there were 539 of them.
 
 Undo puts a song back at the top of the page at once. When the song was
 matched, the next sync removes its track from the playlists, unless another
@@ -762,9 +769,9 @@ Accepted 2026-10-15. The user asked for green to mean all is well, red to
 mean something needs them, and other colors for everything else, with more
 variety than black, white, red, and green. Green marks a connected Apple
 Music and an empty review queue. Red marks songs to review, failures, and
-each song waiting on the review page. Links are blue, buttons are indigo, Jev's
-suggestions and picks are purple, playlist links and "in Radio" are teal,
-and "waiting to sync" is amber.
+each song waiting on the review page. Links are blue, buttons are indigo,
+Jev's picks are purple, playlist links and "in Radio" are teal, and "waiting
+to sync" is amber.
 
 Each station takes one of eight colors from its ID and keeps it on every
 page, as a stripe on its dashboard card and as tags on the playlist pages.
@@ -927,7 +934,7 @@ Later that day, they asked for both to come daily instead.
   starts or ends.
 - **What:** the push gives the count. The email, sent through Resend from
   `Radio <radio@jubishop.com>` to `EMAIL_TO`, lists each song with its plays,
-  stations, latest play, and Jev's suggestion. Both link to the review page
+  stations, and latest play. Both link to the review page
   at [`RADIO_DASHBOARD_URL`](#open-the-dashboard-over-tailscale).
 - **Failures:** each service counts as done for the day once it accepts its
   message. A refused email is retried on the next run without repeating the

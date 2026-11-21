@@ -104,10 +104,10 @@ shows "sign-in expired". Repeat step 4.
   it at the Mac's full Tailscale name, such as
   `http://mac-mini.tail1234.ts.net:8102`, or its Tailscale IP address.
 - **Review:** <http://jubi.local:8102/review> lists songs needing review
-  first, with Jev's suggestion when it has one, then every song Jev or you
-  matched or you ignored, newest first, each with an undo. In Terminal, use
-  `radio unmatched`, then `radio match 12a`, `radio match 12 <apple-music-link>`,
-  or `radio ignore 12`; `radio reviewed` lists decisions and `radio undo 12`
+  first, then every song Jev or you matched or you ignored, newest first,
+  each with an undo. In Terminal, use `radio unmatched`, then
+  `radio match 12a`, `radio match 12 <apple-music-link>`, or
+  `radio ignore 12`; `radio reviewed` lists decisions and `radio undo 12`
   sends one back. Once a day, while any song is waiting, Radio sends a
   Pushover message and an email that lists those songs, and both link to the
   review page.
@@ -182,7 +182,7 @@ alerts:
 Once a day, if any song is waiting for review, Radio also sends a review
 reminder, at about the time of day Radio first ran: a Pushover message with
 the count, and an email from `radio@jubishop.com` that lists each song with
-its plays, stations, and Jev's suggestion. Both link to the review page. If
+its plays and stations. Both link to the review page. If
 Resend refuses the email, that run fails in the run log, and the next run
 retries the email without repeating the push. Without one service's keys, the
 other still goes out.

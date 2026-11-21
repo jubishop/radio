@@ -237,7 +237,8 @@ import Testing
         #expect(harness.pushes.count == 2)
     }
 
-    @Test func theReviewEmailListsEachSongAndLinksToTheReviewPage() async throws {
+    /// The user asked on 2026-11-21 to hear only about songs Jev didn't add.
+    @Test func theReviewEmailListsEachSongJevDidNotAddAndLinksToTheReviewPage() async throws {
         let harness = try Harness()
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
@@ -252,12 +253,12 @@ import Testing
         let email = try #require(harness.emails.first)
         #expect(email["from"] as? String == "Radio <radio@jubishop.com>")
         #expect(email["to"] as? [String] == ["me@example.com"])
+        #expect(email["subject"] as? String == "Radio: 1 song to review")
         #expect(harness.http.requests("POST https://api.resend.com/emails").first?.headers["Authorization"] == "Bearer resend-key")
         let text = try #require(email["text"] as? String)
         #expect(text.contains("http://jubi.local:8102/review"))
-        #expect(text.contains("Nirvana – Lake Of Fire\n  1 play on Alt 102.1 · last "))
-        #expect(text.contains("Jev suggests Nirvana – Lake of Fire (Live Acoustic), from MTV Unplugged In New York"))
-        #expect(text.contains("Simon & <Unknown> – Nobody Knows"))
+        #expect(text.contains("Simon & <Unknown> – Nobody Knows\n  1 play on Alt 102.1 · last "))
+        #expect(!text.contains("Lake Of Fire"))
         let html = try #require(email["html"] as? String)
         #expect(html.contains("href=\"http://jubi.local:8102/review\""))
         #expect(html.contains("Simon &amp; &lt;Unknown&gt; – Nobody Knows"))

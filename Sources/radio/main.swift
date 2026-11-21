@@ -22,8 +22,7 @@ let usage = """
       serve [--port 8102]     Serve the dashboard (launchd keeps this running)
 
     Review
-      unmatched               List songs held back for review, with Jev's
-                              suggestion
+      unmatched               List songs held back for review
       match <id><letter>      Use a listed candidate, e.g. `radio match 12a`
       match <id> <link>       Use any Apple Music song link
       ignore <id>             Never add this song
@@ -179,8 +178,7 @@ func main(_ arguments: [String]) async throws -> Int32 {
             print("\(song.id)  \(song.artist) – \(song.title)  (\(song.playCount) play\(song.playCount == 1 ? "" : "s") on \(song.stations.joined(separator: ", ")), last \(displayTime(song.lastPlayedAt)))")
             for (index, candidate) in song.candidates.enumerated() {
                 let explicit = candidate.isExplicit ? " [explicit]" : ""
-                let suggested = song.suggestion.flatMap { $0.candidate == index ? "  ← Jev suggests (\($0.score.formatted(.number.precision(.fractionLength(2)))))" : nil } ?? ""
-                print("    \(song.id)\(candidateLetter(index))  \(candidate.artistName) – \(candidate.name) (\(candidate.albumName))\(explicit)  \(candidate.url)\(suggested)")
+                print("    \(song.id)\(candidateLetter(index))  \(candidate.artistName) – \(candidate.name) (\(candidate.albumName))\(explicit)  \(candidate.url)")
             }
             if song.candidates.isEmpty { print("    (no candidates)") }
         }

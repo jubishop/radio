@@ -353,9 +353,8 @@ import Testing
         #expect(harness.music.playlists()["Radio"] == ["Come As You Are (Live)"])
     }
 
-    /// The user asked on 2026-10-15 for songs needing review first, with
-    /// Jev's suggestion, then every pick by Jev or the user, newest first,
-    /// each with an undo.
+    /// The user asked on 2026-10-15 for songs needing review first, then
+    /// every pick by Jev or the user, newest first, each with an undo.
     @Test func theReviewPageListsSongsToReviewThenEveryDecisionNewestFirst() async throws {
         let harness = try Harness()
         try await harness.signIn()
@@ -364,7 +363,7 @@ import Testing
         harness.music.addToCatalog("Nirvana", "Lake of Fire (Live Acoustic)")
         harness.music.addToCatalog("Pearl Jam", "Last Kiss (Live)")
         harness.jev.score("Get Ur Freak On", 0.93)
-        harness.jev.score("Lake of Fire (Live Acoustic)", 0.74)
+        harness.jev.score("Lake of Fire (Live Acoustic)", 0.4)
         harness.play("Missy Elliot", "GET UR FREAK ON", minutesAgo: 4)
         harness.play("Nirvana", "Lake Of Fire", minutesAgo: 3)
         harness.play("Pearl Jam", "Last Kiss", minutesAgo: 2)
@@ -382,8 +381,8 @@ import Testing
 
         let page = text(await dashboard.handle(request("GET", "/review")))
 
-        let order = ["Needs your review", "Another Band – Tape", "Nirvana – Lake Of Fire", "Jev suggests",
-                     "Reviewed", "Unknown Band – Demo", "Ignored by you", "Pearl Jam – Last Kiss", "Matched by you",
+        let order = ["Needs your review", "Another Band – Tape", "Nirvana – Lake Of Fire", "Reviewed",
+                     "Unknown Band – Demo", "Ignored by you", "Pearl Jam – Last Kiss", "Matched by you",
                      "Missy Elliot – GET UR FREAK ON", "Matched by Jev"]
         let positions = order.map { page.range(of: $0)?.lowerBound }
         #expect(!positions.contains(nil), "\(zip(order, positions).filter { $0.1 == nil }.map(\.0))")
