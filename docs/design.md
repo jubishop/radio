@@ -327,10 +327,9 @@ log gives the search for that cause its data:
   sync reopened Music about half a second later, but Radio had already
   counted the restart as failed. So, within the quit's one-minute
   deadline, Radio also waits until `lsappinfo` no longer lists Music before
-  running `open`. It retries
-  `open` a few times, half a second apart, while it answers -600, and
-  counts the restart as done when a new Music is running even though `open`
-  failed.
+  running `open`. It retries `open` a few times, half a second apart, while
+  it answers -600, and counts the restart as done when a Music that
+  something outside Radio opened is running even though `open` failed.
 - **When:** before the run's first edit, so the previous run's playlist
   edits have had 15 minutes to upload, since Music.app
   [uploads its whole copy of a playlist it changed](#constraints). Songs

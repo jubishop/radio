@@ -287,8 +287,9 @@ public struct ScriptedMusicApp: MusicApp {
                 _ = try await run(open, ["-g", "-j", "-a", "Music"], name: "open") { RadioError("Couldn't reopen Music: \($0)") }
                 return true
             } catch {
-                // Something else, such as the run's sync, may have opened
-                // Music meanwhile.
+                // Something outside Radio, such as the user, may have opened
+                // Music meanwhile. Radio's own scripting waits for the sync
+                // lock this restart holds.
                 if let running = musicProcess(), running != quitting { return true }
                 attempts += 1
                 guard attempts < Self.reopenAttempts, String(describing: error).contains("error -600") else { throw error }

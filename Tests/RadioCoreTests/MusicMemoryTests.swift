@@ -370,8 +370,8 @@ import Testing
         #expect(calls(open) == 2)
     }
 
-    /// On 2026-12-06, the run's sync opened Music half a second after
-    /// `open` failed, so the restart had worked.
+    /// A Music that something outside Radio opened, such as the user, means
+    /// the restart worked even though `open` failed.
     @Test func aReopenThatFailsWhileANewMusicRunsCountsAsARestart() async throws {
         let directory = try scratchDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
