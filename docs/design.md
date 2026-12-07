@@ -302,7 +302,8 @@ log gives the search for that cause its data:
   for a process running as the same user. It then asks Music for its
   player state and whether it's the frontmost app. The run log records
   both, such as `Music: 1.2 GB, paused`, and the log and its rotated copy
-  hold about 10 to 13 days.
+  hold weeks of runs: the rotated copy's 1 MB held the 22 days from
+  2026-11-05 to 2026-11-27.
 - **Restart:** when the footprint is over 4 GB and Music is stopped, or has
   been paused in every run for the last 30 minutes, three runs in a row,
   Radio quits Music and reopens it hidden in the background, as

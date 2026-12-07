@@ -178,6 +178,23 @@ import Testing
         #expect(harness.musicApp.restarts.isEmpty)
     }
 
+    /// Music mustn't quit under a manual `radio sync`'s edits, so a run
+    /// that finds the sync lock held leaves Music for the next run.
+    @Test func musicIsntRestartedWhileAnotherSyncHoldsTheLock() async throws {
+        let harness = try await signedInHarness()
+        setMusic(harness, gigabytes: 5, .stopped)
+        let lock = open(harness.home.directory.appendingPathComponent("sync.lock").path, O_CREAT | O_RDWR, 0o600)
+        try #require(lock >= 0)
+        try #require(flock(lock, LOCK_EX | LOCK_NB) == 0)
+
+        _ = try await harness.radio.run()
+        #expect(harness.musicApp.restarts.isEmpty)
+
+        close(lock)
+        harness.clock.advance(hours: 0.25)
+        #expect(try await harness.radio.run().music?.restart == .restarted)
+    }
+
     // MARK: Commands
 
     /// Writes an executable stand-in for a command.
