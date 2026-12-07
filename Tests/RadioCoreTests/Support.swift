@@ -569,6 +569,52 @@ final class FakeMusicApp: MusicApp {
         if let failure = state.withLock({ $0.failure }) { throw RadioError(failure) }
         return music.musicAppListens()
     }
+
+    /// Music.app's process.
+    struct AppState {
+        /// Nil while Music isn't running.
+        var footprint: UInt64? = 400 << 20
+        var activity = MusicAppActivity(player: .stopped, frontmost: false)
+        /// Why reading Music's player state fails.
+        var activityError: String?
+        /// Whether Music exits when asked to quit; nil when asking fails.
+        var quits: Bool? = true
+        /// The value of `calls` at each restart Radio asked for.
+        var restarts: [Int] = []
+    }
+
+    private let process = Mutex(AppState())
+
+    func update(_ body: (inout AppState) -> Void) {
+        process.withLock { body(&$0) }
+    }
+
+    var restarts: [Int] { process.withLock { $0.restarts } }
+
+    func footprint() throws -> UInt64? {
+        process.withLock { $0.footprint }
+    }
+
+    func activity() async throws -> MusicAppActivity? {
+        try process.withLock { process in
+            if let error = process.activityError { throw RadioError(error) }
+            return process.footprint == nil ? nil : process.activity
+        }
+    }
+
+    /// A restarted Music is small and stopped.
+    func restart() async throws -> Bool {
+        let calls = self.calls
+        return try process.withLock { process in
+            process.restarts.append(calls)
+            guard let quits = process.quits else { throw RadioError("Music couldn't quit") }
+            if quits {
+                process.footprint = 300 << 20
+                process.activity = MusicAppActivity(player: .stopped, frontmost: false)
+            }
+            return quits
+        }
+    }
 }
 
 /// A Radio following one station that played each of `titles` by "Band",

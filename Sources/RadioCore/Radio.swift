@@ -45,6 +45,60 @@ public struct SyncReport: Sendable {
     public var error: String?
 }
 
+/// What a run found of Music.app's memory and player, and whether it
+/// restarted Music.
+public struct MusicAppCheck: Equatable, Sendable {
+    public enum Restart: Equatable, Sendable {
+        case restarted
+        /// Music was still running after Radio asked it to quit.
+        case didNotQuit(retryAfter: Date)
+        case failed(String, retryAfter: Date)
+        /// A restart that failed earlier holds off the next one.
+        case heldUntil(Date)
+    }
+
+    /// Music's footprint in bytes; nil when Music isn't running.
+    public var footprint: UInt64?
+    public var activity: MusicAppActivity?
+    /// Why Radio couldn't read Music's footprint or player state.
+    public var error: String?
+    public var restart: Restart?
+
+    /// The run log's lines, such as `Music: 1.2 GB, paused`.
+    public var logLines: [String] {
+        var lines: [String]
+        if let error {
+            lines = ["Music: \(footprint.map { "\(Self.size($0)); " } ?? "")couldn't read its state: \(error)"]
+        } else if let footprint, let activity {
+            lines = ["Music: \(Self.size(footprint)), \(activity.player.rawValue)\(activity.frontmost ? ", frontmost" : "")"]
+        } else {
+            lines = ["Music: not running"]
+        }
+        let size = footprint.map(Self.size) ?? "unknown size"
+        switch restart {
+        case .restarted:
+            lines.append("Restarted Music at \(size)")
+        case .didNotQuit(let retryAfter):
+            lines.append("Music didn't quit when asked, so it's still running at \(size); a prompt nobody can see may be "
+                + "holding it. Radio won't try again until \(displayTime(retryAfter)).")
+        case .failed(let error, let retryAfter):
+            lines.append("Couldn't restart Music at \(size): \(error). Radio won't try again until \(displayTime(retryAfter)).")
+        case .heldUntil(let date):
+            lines.append("Music is idle at \(size), but Radio won't restart it until \(displayTime(date)), "
+                + "since its last restart failed.")
+        case nil:
+            break
+        }
+        return lines
+    }
+
+    /// Bytes in binary units, as Activity Monitor shows memory.
+    static func size(_ bytes: UInt64) -> String {
+        let gigabytes = Double(bytes) / 1_073_741_824
+        return gigabytes >= 1 ? String(format: "%.1f GB", gigabytes) : String(format: "%.0f MB", Double(bytes) / 1_048_576)
+    }
+}
+
 /// Apple Music's state, as the dashboard and `radio status` report it.
 public enum AppleMusicState: Equatable, Sendable {
     case notConfigured
@@ -122,6 +176,17 @@ public actor Radio {
     /// Alert when Music.app has stayed behind its library this long. Until
     /// it catches up, songs the web API adds can't join the playlists.
     static let musicAlertDelay: TimeInterval = 30 * 60
+    /// Restart Music.app once its footprint passes this while it's idle.
+    /// Its memory kept growing until the user reopened it by hand, reported
+    /// on 2026-12-04.
+    static let musicMemoryLimit: UInt64 = 4 << 30
+    /// Paused this long counts as idle: three runs in a row, 15 minutes
+    /// apart, less a minute so a run that starts a little early still
+    /// counts.
+    static let musicPausedDelay: TimeInterval = 29 * 60
+    /// After a restart that didn't end with Music reopened, wait this long
+    /// before trying again.
+    static let musicRestartHold: TimeInterval = 24 * 60 * 60
     static let nudgeInterval: TimeInterval = 24 * 60 * 60
     /// Apple Music candidates kept for each held song, for Jev and review.
     static let storedCandidates = 10
@@ -362,16 +427,71 @@ public actor Radio {
 
     // MARK: Scheduled runs
 
-    /// Polls, syncs, and sends any alerts. launchd runs this every 15 minutes.
-    public func run() async throws -> (polls: [PollResult], sync: SyncReport) {
+    /// Polls, restarts Music.app if it needs it, syncs, and sends any
+    /// alerts. launchd runs this every 15 minutes.
+    public func run() async throws -> (polls: [PollResult], music: MusicAppCheck?, sync: SyncReport) {
         let started = now()
         let polls = try await poll()
+        let music = try await tendMusicApp()
         let sync = try await sync()
         try await sendFeedAlerts()
         try await sendAuthAlert()
         try await watchMusicApp(since: started)
         try await sendReviewReminder()
-        return (polls, sync)
+        return (polls, music, sync)
+    }
+
+    /// Reads Music.app's footprint and player state, and restarts Music when
+    /// it's over the limit and idle: stopped, or paused in every run for the
+    /// last 30 minutes. It never restarts Music while Music plays or is the
+    /// frontmost app, and after a restart that doesn't end with Music
+    /// reopened, it waits 24 hours before trying again. It runs after
+    /// polling, so its failures can't cost plays, and before the run's first
+    /// edit, so the last run's edits have had 15 minutes to upload. A Radio
+    /// that isn't signed in to Apple Music leaves Music
+    /// alone, as a run from a development checkout's scratch home must. See
+    /// docs/design.md.
+    private func tendMusicApp() async throws -> MusicAppCheck? {
+        guard let musicApp, try credentials.load()?.musicUserToken != nil else { return nil }
+        var check = MusicAppCheck()
+        do {
+            check.footprint = try musicApp.footprint()
+            if check.footprint != nil { check.activity = try await musicApp.activity() }
+        } catch {
+            check.error = String(describing: error)
+            return check
+        }
+        guard let footprint = check.footprint, let activity = check.activity else {
+            check.footprint = nil
+            try store.setMetaDate("music.paused_since", nil)
+            return check
+        }
+        let pausedSince = activity.player == .paused ? try store.metaDate("music.paused_since") ?? now() : nil
+        try store.setMetaDate("music.paused_since", pausedSince)
+        let idle = activity.player == .stopped
+            || pausedSince.map { now().timeIntervalSince($0) >= Self.musicPausedDelay } == true
+        guard footprint > Self.musicMemoryLimit, idle, !activity.frontmost else { return check }
+        if let failed = try store.metaDate("music.restart_failed_at"), now() < failed + Self.musicRestartHold {
+            check.restart = .heldUntil(failed + Self.musicRestartHold)
+            return check
+        }
+        // Holding the sync lock keeps a manual sync from editing while Music
+        // quits; a run that finds it held tries again next time.
+        guard let lock = try ProcessLock(url: home.syncLockURL) else { return check }
+        defer { lock.release() }
+        do {
+            if try await musicApp.restart() {
+                check.restart = .restarted
+                try store.setMetaDate("music.restart_failed_at", nil)
+                try store.setMetaDate("music.paused_since", nil)
+                return check
+            }
+            check.restart = .didNotQuit(retryAfter: now() + Self.musicRestartHold)
+        } catch {
+            check.restart = .failed(String(describing: error), retryAfter: now() + Self.musicRestartHold)
+        }
+        try store.setMetaDate("music.restart_failed_at", now())
+        return check
     }
 
     private func sendFeedAlerts() async throws {

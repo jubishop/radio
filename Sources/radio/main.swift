@@ -16,7 +16,8 @@ let usage = """
     Scheduled work
       run [--logs DIR]        Poll, sync, and send alerts and the daily review
                               reminder, first keeping each log in DIR under
-                              1 MB (launchd runs this)
+                              1 MB, and restart Music before syncing when
+                              it's idle and over 4 GB (launchd runs this)
       poll                    Log new plays from every station
       sync                    Match new songs and update the playlists
       serve [--port 8102]     Serve the dashboard (launchd keeps this running)
@@ -159,8 +160,9 @@ func main(_ arguments: [String]) async throws -> Int32 {
                 rotated = false
             }
         }
-        let (polls, sync) = try await makeRadio().run()
+        let (polls, music, sync) = try await makeRadio().run()
         printPolls(polls)
+        music?.logLines.forEach(log)
         printSync(sync)
         return rotated && polls.allSatisfy { $0.error == nil } && sync.error == nil ? 0 : 1
     case "serve":

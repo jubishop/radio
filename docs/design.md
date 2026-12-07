@@ -67,6 +67,14 @@ decisions, the constraints they rest on, and the questions still open. Feed deta
   non-current revision". It logged none in the day before. Nothing was lost,
   and "Radio", "Radio (New)", and "Radio (Unplayed)" each held 100 songs
   afterward.
+- **Music.app's memory grows until it's reopened.** The user reported on
+  2026-12-04 that they had to kill and reopen Music.app by hand as its
+  memory kept growing. Two minutes after they reopened it at 8:32 AM PST
+  that day, `proc_pid_rusage` reported a 387 MB physical footprint, the
+  figure in Activity Monitor's Memory column, and 661 MB resident. On
+  2026-12-06 at 5:27 PM PST, the same process's footprint was 7.1 GB and
+  its resident size 1.5 GB, an average growth of about 2.8 GB a day. What
+  makes it grow, and whether Radio's scripting does, isn't known yet.
 - **Music.app finds a song only by title and artist.** Two catalog songs with
   the same title and artist, such as "STAY" on an album and on its single,
   are one entry to Music.app's scripting, which compares them ignoring case.
@@ -280,6 +288,53 @@ The tradeoffs:
   library's revision, every note counts as behind again, and healthy notes
   in runs in a row can send false alerts.
 - A run whose sync made no Music.app edits finds no note and clears the mark.
+
+### Restart Music.app when its memory passes 4 GB while nothing plays
+
+Accepted 2026-12-04. Music.app's memory
+[grows until it's reopened](#constraints), so the user chose a guard that
+ends the manual restarts whatever the cause turns out to be, and whose run
+log gives the search for that cause its data:
+
+- **Measure:** in each `radio run`, after polling and before the run's
+  first Music.app call, Radio reads Music's physical footprint
+  (`ri_phys_footprint` from `proc_pid_rusage`), which needs no permission
+  for a process running as the same user. It then asks Music for its
+  player state and whether it's the frontmost app. The run log records
+  both, such as `Music: 1.2 GB, paused`, and the log and its rotated copy
+  hold about 10 to 13 days.
+- **Restart:** when the footprint is over 4 GB and Music is stopped, or has
+  been paused in every run for the last 30 minutes, three runs in a row,
+  Radio quits Music and reopens it hidden in the background, as
+  `open -g -j -a Music` does, and logs `Restarted Music at 4.3 GB`. Playing,
+  fast forwarding, and rewinding count as playing, and Radio never restarts
+  Music while it's the frontmost app. Radio keeps when a run first found
+  Music paused, as `music.paused_since`, and clears it when a run finds any
+  other state; 29 minutes count as 30, so a run that starts a little early
+  still counts as the third.
+- **Quit, never kill:** Radio asks Music to quit through AppleScript's
+  `quit`, so it saves its library, and waits up to a minute for it to exit.
+  It never sends Music a signal: a hard kill risks the library file, which
+  Music has [already once failed to save](#constraints). If Music is still
+  running after the wait, a prompt nobody can see may be holding it, so
+  Radio leaves it, logs that, and doesn't try again for 24 hours. A restart
+  that fails any other way waits 24 hours too.
+- **When:** before the run's first edit, so the previous run's playlist
+  edits have had 15 minutes to upload, since Music.app
+  [uploads its whole copy of a playlist it changed](#constraints). Songs
+  that haven't reached Music after the restart wait for the library as they
+  do now. The restart holds the sync lock, so it can't quit Music during a
+  manual sync.
+- **Scope:** a Radio that isn't signed in to Apple Music leaves Music alone,
+  so a run from a development checkout's scratch home never touches the
+  live Music.app.
+
+The tradeoffs:
+
+- Music can stay over 4 GB while it plays; Radio waits until it stops or
+  stays paused.
+- It treats the symptom. Whether Radio's scripting makes Music grow is a
+  separate question, which the logged footprints help answer.
 
 ### Support many stations
 

@@ -91,6 +91,24 @@ public enum MusicAppResult: Equatable, Sendable {
     case ambiguousPlaylist
 }
 
+/// What Music.app's player is doing, as its scripting names it.
+public enum MusicPlayerState: String, Sendable {
+    case stopped, playing, paused
+    case fastForwarding = "fast forwarding"
+    case rewinding
+}
+
+/// Music.app's player state, and whether Music is the frontmost app.
+public struct MusicAppActivity: Equatable, Sendable {
+    public var player: MusicPlayerState
+    public var frontmost: Bool
+
+    public init(player: MusicPlayerState, frontmost: Bool) {
+        self.player = player
+        self.frontmost = frontmost
+    }
+}
+
 /// Edits playlists through Music.app, the only thing that changes them.
 /// Music.app uploads its whole copy of a playlist it changed, which would
 /// wipe out songs the web API added that hadn't reached this Mac yet. See
@@ -104,6 +122,17 @@ public protocol MusicApp: Sendable {
     /// while an alert waits for it to be opened, so it can't find songs the
     /// web API adds. See docs/design.md.
     func fellBehind(since date: Date) async throws -> Bool
+    /// Music.app's physical memory footprint in bytes, the figure in
+    /// Activity Monitor's Memory column, or nil when Music isn't running.
+    func footprint() throws -> UInt64?
+    /// What Music.app is doing, or nil when it isn't running.
+    func activity() async throws -> MusicAppActivity?
+    /// Asks Music.app to quit, so it saves its library, waits for it to
+    /// exit, and reopens it hidden in the background. Returns false, leaving
+    /// Music running, when it doesn't exit in time; a prompt nobody can see
+    /// may be holding it. Never sends Music a signal, since a hard kill
+    /// risks the library file.
+    func restart() async throws -> Bool
 }
 
 /// Runs AppleScript in Music.app through `osascript`. Values travel as
@@ -112,12 +141,23 @@ public struct ScriptedMusicApp: MusicApp {
     let timeout: TimeInterval
     let osascript: String
     let log: String
+    let open: String
+    let quitWait: TimeInterval
+    let musicProcess: @Sendable () -> pid_t?
 
-    /// Tests pass stand-ins for `osascript` and `log`.
-    public init(timeout: TimeInterval = 120, osascript: String = "/usr/bin/osascript", log: String = "/usr/bin/log") {
+    public static let musicExecutable = "/System/Applications/Music.app/Contents/MacOS/Music"
+
+    /// Tests pass stand-ins for `osascript`, `log`, `open`, and the lookup
+    /// of Music.app's process.
+    public init(timeout: TimeInterval = 120, osascript: String = "/usr/bin/osascript", log: String = "/usr/bin/log",
+                open: String = "/usr/bin/open", quitWait: TimeInterval = 60,
+                musicProcess: @escaping @Sendable () -> pid_t? = { processIDs(at: musicExecutable).first }) {
         self.timeout = timeout
         self.osascript = osascript
         self.log = log
+        self.open = open
+        self.quitWait = quitWait
+        self.musicProcess = musicProcess
     }
 
     public func perform(_ action: MusicAppAction, playlist: MusicAppPlaylist, song: MusicAppSong) async throws -> MusicAppResult {
@@ -200,6 +240,59 @@ public struct ScriptedMusicApp: MusicApp {
         )) + "+0000"
     }
 
+    public func footprint() throws -> UInt64? {
+        guard let pid = musicProcess() else { return nil }
+        var info = rusage_info_v4()
+        let status = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+        }
+        guard status == 0 else {
+            if errno == ESRCH { return nil }
+            throw RadioError("Couldn't read Music's memory: \(String(cString: strerror(errno)))")
+        }
+        return info.ri_phys_footprint
+    }
+
+    public func activity() async throws -> MusicAppActivity? {
+        let output = try await runOSAScript(Self.activityScript, arguments: [], failing: "Music couldn't report its state")
+        if output == "not-running" { return nil }
+        let parts = output.split(separator: " ", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let player = MusicPlayerState(rawValue: parts[1]), ["true", "false"].contains(parts[0]) else {
+            throw RadioError("Unexpected reply from Music: \(output)")
+        }
+        return MusicAppActivity(player: player, frontmost: parts[0] == "true")
+    }
+
+    public func restart() async throws -> Bool {
+        if let pid = musicProcess(), let path = Self.path(of: pid) {
+            _ = try await runOSAScript(Self.quitScript, arguments: [], failing: "Music couldn't quit")
+            let deadline = Date().addingTimeInterval(quitWait)
+            while Self.path(of: pid) == path {
+                guard Date() < deadline else { return false }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        _ = try await run(open, ["-g", "-j", "-a", "Music"], name: "open") { RadioError("Couldn't reopen Music: \($0)") }
+        return true
+    }
+
+    /// The processes running the executable at `path`.
+    public static func processIDs(at path: String) -> [pid_t] {
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { return [] }
+        // Room for processes started since the count.
+        var pids = [pid_t](repeating: 0, count: Int(count) + 64)
+        let found = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+        return pids.prefix(Int(max(found, 0))).filter { $0 > 0 && Self.path(of: $0) == path }
+    }
+
+    /// The executable a process runs, or nil once it has exited.
+    static func path(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
     /// Reads the listens script's output: tracks separated by character 30
     /// and fields by character 31, which no title or artist contains.
     public static func listens(fromOutput output: String) -> [TrackListens] {
@@ -211,8 +304,9 @@ public struct ScriptedMusicApp: MusicApp {
         }
     }
 
-    private func runOSAScript(_ script: String, arguments: [String]) async throws -> String {
-        try await run(osascript, ["-e", script] + arguments, name: "Music", failure: Self.error(from:))
+    private func runOSAScript(_ script: String, arguments: [String],
+                              failing problem: String = "Music couldn't update the playlist") async throws -> String {
+        try await run(osascript, ["-e", script] + arguments, name: "Music") { Self.error(from: $0, problem: problem) }
     }
 
     /// Runs a command and returns its output, or throws `failure` of its
@@ -274,12 +368,50 @@ public struct ScriptedMusicApp: MusicApp {
         }
     }
 
-    private static func error(from stderr: String) -> RadioError {
+    private static func error(from stderr: String, problem: String) -> RadioError {
         if stderr.contains("-1743") {
             return RadioError("Radio isn't allowed to control Music. Allow it in System Settings > Privacy & Security > Automation.")
         }
-        return RadioError("Music couldn't update the playlist: \(stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
+        return RadioError("\(problem): \(stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
     }
+
+    /// Asks only while Music runs, since telling it anything would open it.
+    /// Names each player state itself, so the reply doesn't depend on how
+    /// AppleScript turns Music's constants into text.
+    static let activityScript = """
+        on run
+            if application "Music" is not running then return "not-running"
+            tell application "Music"
+                set playerState to player state
+                if playerState is playing then
+                    set stateName to "playing"
+                else if playerState is paused then
+                    set stateName to "paused"
+                else if playerState is stopped then
+                    set stateName to "stopped"
+                else if playerState is fast forwarding then
+                    set stateName to "fast forwarding"
+                else if playerState is rewinding then
+                    set stateName to "rewinding"
+                else
+                    set stateName to "unknown"
+                end if
+                return (frontmost as text) & " " & stateName
+            end tell
+        end run
+        """
+
+    /// Asks Music to quit without waiting for its reply, which an unseen
+    /// prompt could hold back; the caller watches for its process to exit.
+    static let quitScript = """
+        on run
+            if application "Music" is running then
+                ignoring application responses
+                    tell application "Music" to quit
+                end ignoring
+            end if
+        end run
+        """
 
     /// Finds the playlist by persistent ID, then by name, and makes it when
     /// placing a song and there's none. Renaming sets the name of the

@@ -35,7 +35,7 @@ import Testing
         harness.music.addToCatalog("Band", "D")
         harness.clock.advance(hours: 1)
         harness.play("Band", "D")
-        let (_, sync) = try await harness.radio.run()
+        let sync = try await harness.radio.run().sync
         #expect(harness.music.playlists()["Radio"] == ["B", "C", "D"])
         #expect(sync.playlists["Radio"]?.added == 1)
         #expect(sync.playlists["Radio"]?.dropped == 1)
@@ -53,7 +53,7 @@ import Testing
         harness.music.addToCatalog("Band", "D")
         harness.clock.advance(hours: 1)
         harness.play("Band", "D")
-        let (_, sync) = try await harness.radio.run()
+        let sync = try await harness.radio.run().sync
         #expect(harness.music.playlists() == [
             "Radio": ["B", "C", "D"], "Radio (New)": ["B", "C", "D"],
             "Radio (Unplayed)": ["A", "C", "D"], "Radio Archive": ["A", "B", "C", "D"],
@@ -203,7 +203,7 @@ import Testing
         harness.music.addToCatalog("Band", "D", released: "2024-02-02")
         harness.clock.advance(hours: 1)
         harness.play("Band", "D")
-        let (_, sync) = try await harness.radio.run()
+        let sync = try await harness.radio.run().sync
         #expect(harness.music.playlists() == [
             "Radio": ["B", "C", "D"], "Radio (New)": ["A", "C", "D"], "Radio (Unplayed)": ["B", "C", "D"],
             "Radio Archive": ["A", "B", "C", "D"],
@@ -221,7 +221,7 @@ import Testing
         harness.music.addToCatalog("Band", "D", released: "1979")
         harness.clock.advance(hours: 1)
         harness.play("Band", "D")
-        let (_, sync) = try await harness.radio.run()
+        let sync = try await harness.radio.run().sync
         #expect(harness.music.playlists()["Radio (New)"] == ["A", "B", "C"])
         #expect(sync.playlists["Radio (New)"]?.added == 0)
     }
@@ -459,7 +459,7 @@ import Testing
         harness.clock.advance(hours: 0.25)
         harness.play("Band", "Song Feat. Guest")
 
-        let (_, sync) = try await harness.radio.run()
+        let sync = try await harness.radio.run().sync
 
         #expect(sync.matched == 1)
         #expect(harness.music.playlists()["Radio Archive"] == ["Song (feat. Guest)"])
@@ -532,7 +532,7 @@ import Testing
         // A returns to Radio and moves to the end of the archive.
         harness.clock.advance(hours: 1)
         harness.play("Band", "A")
-        let (_, sync) = try await harness.radio.run()
+        let sync = try await harness.radio.run().sync
         #expect(harness.music.playlists() == [
             "Radio": ["C", "D", "A"], "Radio (New)": ["C", "D", "A"],
             "Radio (Unplayed)": ["C", "D", "A"], "Radio Archive": ["B", "C", "D", "A"],
@@ -552,7 +552,7 @@ import Testing
         harness.music.addToCatalog("Band", "E")
         harness.clock.advance(hours: 1)
         harness.play("Band", "E")
-        let (_, sync) = try await harness.radio.run()
+        let sync = try await harness.radio.run().sync
         #expect(harness.music.playlists() == [
             "Radio": ["D", "E"], "Radio (New)": ["D", "E"],
             "Radio (Unplayed)": ["D", "E"], "Radio Archive": ["C", "D", "E"],
@@ -659,13 +659,13 @@ import Testing
         harness.music.setReachesMusicApp("C", false)
         harness.clock.advance(hours: 0.25)
         harness.play("Band", "C")
-        let (_, waiting) = try await harness.radio.run()
+        let waiting = try await harness.radio.run().sync
         #expect(harness.music.playlists()["Radio"] == ["A", "B"])
         #expect(waiting.playlists["Radio"]?.waiting == 1)
 
         harness.music.setReachesMusicApp("C", true)
         harness.clock.advance(hours: 0.25)
-        let (_, placed) = try await harness.radio.run()
+        let placed = try await harness.radio.run().sync
         #expect(harness.music.playlists()["Radio"] == ["A", "B", "C"])
         #expect(placed.playlists["Radio"]?.added == 1)
         // Apple was asked once to add the song to the library.
@@ -680,7 +680,7 @@ import Testing
         harness.clock.advance(hours: 0.25)
         harness.play("Band", "D", minutesAgo: 5)
         harness.play("Band", "A")
-        let (_, waiting) = try await harness.radio.run()
+        let waiting = try await harness.radio.run().sync
         #expect(harness.music.playlists()["Radio"] == ["A", "B", "C"])
         #expect(waiting.playlists["Radio"]?.waiting == 2)
 
@@ -699,7 +699,7 @@ import Testing
         harness.play("Band", "A")
         _ = try await harness.radio.run()
         harness.clock.advance(hours: 1)
-        let (_, sync) = try await harness.radio.run()
+        let sync = try await harness.radio.run().sync
         #expect(harness.music.playlists()["Radio"] == ["B", "A"])
         let changes = try #require(sync.playlists["Radio"])
         #expect((changes.added, changes.moved, changes.waiting) == (0, 1, 1))
@@ -764,7 +764,7 @@ import Testing
         _ = try await harness.radio.addStation(slug: "rock")
         harness.clock.advance(hours: 1)
         harness.play("Band", "A", on: "101-2000")
-        let (_, sync) = try await harness.radio.run()
+        let sync = try await harness.radio.run().sync
 
         #expect(harness.music.comment(of: "A") == "📻 \(minute(harness.clock.now)) · Rock 99, Alt 102.1")
         #expect(sync.commented == 1)

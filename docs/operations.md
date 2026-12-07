@@ -132,6 +132,13 @@ shows "sign-in expired". Repeat step 4.
   year.
 - **Status and data:** `radio status`, and `radio export > plays.csv` for
   every logged play.
+- **Music's memory:** Music.app's memory grows until it's reopened, so each
+  run logs Music's memory and player state in the run log, such as
+  `Music: 1.2 GB, paused`. When Music is over 4 GB and stopped, or paused
+  for 30 minutes, and isn't the frontmost app, Radio quits it and reopens it
+  hidden; click Music in the Dock to show it. If Music doesn't quit, perhaps
+  because a prompt is waiting for it to be opened, Radio leaves it running
+  and doesn't try again for a day.
 - **More stations:** add each with its network's command. Its songs join
   the "Radio", "Radio (New)", "Radio (Unplayed)", and "Radio Archive"
   playlists, under the rules
