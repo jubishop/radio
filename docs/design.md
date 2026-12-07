@@ -320,6 +320,17 @@ log gives the search for that cause its data:
   running after the wait, a prompt nobody can see may be holding it, so
   Radio leaves it, logs that, and doesn't try again for 24 hours. A restart
   that fails any other way waits 24 hours too.
+- **Reopen once LaunchServices lets go:** the first live restart, at
+  5:42 PM PST on 2026-12-06, quit Music, but `open` failed with error -600.
+  LaunchServices still listed the old Music for about 0.1 seconds after its
+  process exited, so `open` sent that process a reopen event. The run's
+  sync reopened Music about half a second later, but Radio had already
+  counted the restart as failed. So, within the quit's one-minute
+  deadline, Radio also waits until `lsappinfo` no longer lists Music before
+  running `open`. It retries
+  `open` a few times, half a second apart, while it answers -600, and
+  counts the restart as done when a new Music is running even though `open`
+  failed.
 - **When:** before the run's first edit, so the previous run's playlist
   edits have had 15 minutes to upload, since Music.app
   [uploads its whole copy of a playlist it changed](#constraints). Songs

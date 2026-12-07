@@ -141,20 +141,22 @@ public struct ScriptedMusicApp: MusicApp {
     let timeout: TimeInterval
     let osascript: String
     let log: String
+    let lsappinfo: String
     let open: String
     let quitWait: TimeInterval
     let musicProcess: @Sendable () -> pid_t?
 
     public static let musicExecutable = "/System/Applications/Music.app/Contents/MacOS/Music"
 
-    /// Tests pass stand-ins for `osascript`, `log`, `open`, and the lookup
-    /// of Music.app's process.
+    /// Tests pass stand-ins for `osascript`, `log`, `lsappinfo`, `open`, and
+    /// the lookup of Music.app's process.
     public init(timeout: TimeInterval = 120, osascript: String = "/usr/bin/osascript", log: String = "/usr/bin/log",
-                open: String = "/usr/bin/open", quitWait: TimeInterval = 60,
+                lsappinfo: String = "/usr/bin/lsappinfo", open: String = "/usr/bin/open", quitWait: TimeInterval = 60,
                 musicProcess: @escaping @Sendable () -> pid_t? = { processIDs(at: musicExecutable).first }) {
         self.timeout = timeout
         self.osascript = osascript
         self.log = log
+        self.lsappinfo = lsappinfo
         self.open = open
         self.quitWait = quitWait
         self.musicProcess = musicProcess
@@ -264,16 +266,47 @@ public struct ScriptedMusicApp: MusicApp {
     }
 
     public func restart() async throws -> Bool {
-        if let pid = musicProcess(), let path = Self.path(of: pid) {
+        let quitting = musicProcess()
+        if let pid = quitting, let path = Self.path(of: pid) {
             _ = try await runOSAScript(Self.quitScript, arguments: [], failing: "Music couldn't quit")
             let deadline = Date().addingTimeInterval(quitWait)
             while Self.path(of: pid) == path {
                 guard Date() < deadline else { return false }
                 try await Task.sleep(for: .milliseconds(250))
             }
+            // LaunchServices lets go of a quitting app a moment after its
+            // process exits. Until then, `open` sends the old process a
+            // reopen event, which failed with -600 on 2026-12-06.
+            while await launchServicesListsMusic(), Date() < deadline {
+                try await Task.sleep(for: .milliseconds(100))
+            }
         }
-        _ = try await run(open, ["-g", "-j", "-a", "Music"], name: "open") { RadioError("Couldn't reopen Music: \($0)") }
-        return true
+        var attempts = 0
+        while true {
+            do {
+                _ = try await run(open, ["-g", "-j", "-a", "Music"], name: "open") { RadioError("Couldn't reopen Music: \($0)") }
+                return true
+            } catch {
+                // Something else, such as the run's sync, may have opened
+                // Music meanwhile.
+                if let running = musicProcess(), running != quitting { return true }
+                attempts += 1
+                guard attempts < Self.reopenAttempts, String(describing: error).contains("error -600") else { throw error }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    /// `open` tries this many times while LaunchServices answers -600.
+    static let reopenAttempts = 5
+
+    /// Whether LaunchServices still lists a running Music. A failure to ask
+    /// counts as no, leaving `open` to retry.
+    private func launchServicesListsMusic() async -> Bool {
+        let listing = try? await run(lsappinfo, ["find", "bundleid=com.apple.Music"], name: "lsappinfo") {
+            RadioError("Couldn't ask LaunchServices about Music: \($0)")
+        }
+        return listing?.isEmpty == false
     }
 
     /// The processes running the executable at `path`.
@@ -310,7 +343,7 @@ public struct ScriptedMusicApp: MusicApp {
     }
 
     /// Runs a command and returns its output, or throws `failure` of its
-    /// errors when it fails.
+    /// trimmed errors when it fails.
     private func run(_ executable: String, _ arguments: [String], name: String,
                      failure: @escaping @Sendable (String) -> RadioError) async throws -> String {
         let process = Process()
@@ -335,7 +368,7 @@ public struct ScriptedMusicApp: MusicApp {
                 if process.terminationReason == .uncaughtSignal {
                     continuation.resume(throwing: RadioError("\(name) didn't respond within \(Int(timeout)) seconds"))
                 } else if process.terminationStatus != 0 {
-                    continuation.resume(throwing: failure(stderr))
+                    continuation.resume(throwing: failure(stderr.trimmingCharacters(in: .whitespacesAndNewlines)))
                 } else {
                     continuation.resume(returning: stdout.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
@@ -372,7 +405,7 @@ public struct ScriptedMusicApp: MusicApp {
         if stderr.contains("-1743") {
             return RadioError("Radio isn't allowed to control Music. Allow it in System Settings > Privacy & Security > Automation.")
         }
-        return RadioError("\(problem): \(stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
+        return RadioError("\(problem): \(stderr)")
     }
 
     /// Asks only while Music runs, since telling it anything would open it.

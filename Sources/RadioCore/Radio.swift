@@ -82,7 +82,8 @@ public struct MusicAppCheck: Equatable, Sendable {
             lines.append("Music didn't quit when asked, so it's still running at \(size); a prompt nobody can see may be "
                 + "holding it. Radio won't try again until \(displayTime(retryAfter)).")
         case .failed(let error, let retryAfter):
-            lines.append("Couldn't restart Music at \(size): \(error). Radio won't try again until \(displayTime(retryAfter)).")
+            let sentence = error.hasSuffix(".") ? error : error + "."
+            lines.append("Couldn't restart Music at \(size): \(sentence) Radio won't try again until \(displayTime(retryAfter)).")
         case .heldUntil(let date):
             lines.append("Music is idle at \(size), but Radio won't restart it until \(displayTime(date)), "
                 + "since its last restart failed.")

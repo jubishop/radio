@@ -158,6 +158,23 @@ import Testing
         #expect(harness.musicApp.restarts.count == 1)
     }
 
+    /// The first live restart's error ended in a period, and its log line
+    /// read "error -600.. Radio won't try again" on 2026-12-06.
+    @Test func aRestartErrorThatEndsASentenceIsLoggedWithOnePeriod() async throws {
+        let harness = try await signedInHarness()
+        setMusic(harness, gigabytes: 7.1, .stopped)
+        harness.musicApp.update {
+            $0.quits = nil
+            $0.restartError = "Couldn't reopen Music: open failed with error -600."
+        }
+        let retryAfter = harness.clock.now.addingTimeInterval(24 * 60 * 60)
+
+        let music = try await harness.radio.run().music
+
+        #expect(music?.logLines.last == "Couldn't restart Music at 7.1 GB: Couldn't reopen Music: open failed with error -600. "
+            + "Radio won't try again until \(displayTime(retryAfter)).")
+    }
+
     @Test func musicIsLeftAloneWhenItsStateCantBeRead() async throws {
         let harness = try await signedInHarness()
         setMusic(harness, gigabytes: 5, .stopped)
@@ -257,28 +274,167 @@ import Testing
         await #expect(throws: RadioError.self) { try await music.activity() }
     }
 
+    /// What `open` said when LaunchServices still listed the Music that had
+    /// just quit, on 2026-12-06.
+    static let launchServicesBusy =
+        "_LSOpenURLsWithCompletionHandler() failed for the application /System/Applications/Music.app with error -600."
+
+    /// A stand-in osascript that records its arguments and makes the
+    /// stand-in Music exit, as Music does once asked to quit.
+    func quittingOSAScript(in directory: URL, music: Process) throws -> String {
+        try "\(music.processIdentifier)".write(to: directory.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
+        return try standIn("osascript", in: directory, """
+            printf '%s\\n' "$@" > "$here/osascript-arguments"
+            kill "$(cat "$here/pid")"
+            touch "$here/quit"
+            """)
+    }
+
+    /// A stand-in's first line: counts its calls in `<name>-calls`, leaving
+    /// this call's number in `$calls`.
+    static let countCalls = #"calls=$(( $(cat "$0-calls" 2>/dev/null || echo 0) + 1 )); echo $calls > "$0-calls""#
+
+    func calls(_ standIn: String) -> Int {
+        (try? String(contentsOfFile: standIn + "-calls", encoding: .utf8))
+            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+    }
+
     @Test func restartingQuitsMusicAndReopensItHidden() async throws {
         let directory = try scratchDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let standInMusic = try startStandInMusic()
         defer { if standInMusic.isRunning { standInMusic.terminate() } }
         let pid = standInMusic.processIdentifier
-        try "\(pid)".write(to: directory.appendingPathComponent("pid"), atomically: true, encoding: .utf8)
-        // Music exits by itself once asked to quit.
-        let osascript = try standIn("osascript", in: directory, """
-            printf '%s\\n' "$@" > "$here/osascript-arguments"
-            kill "$(cat "$here/pid")"
-            """)
+        let osascript = try quittingOSAScript(in: directory, music: standInMusic)
+        let lsappinfo = try standIn("lsappinfo", in: directory, #"printf '%s\n' "$@" > "$here/lsappinfo-arguments"; echo"#)
         let open = try standIn("open", in: directory, #"printf '%s\n' "$@" > "$here/open-arguments""#)
-        let music = ScriptedMusicApp(timeout: 10, osascript: osascript, open: open, quitWait: 10, musicProcess: { pid })
+        let music = ScriptedMusicApp(timeout: 10, osascript: osascript, lsappinfo: lsappinfo, open: open, quitWait: 10,
+                                     musicProcess: { pid })
 
         #expect(try await music.restart())
 
         let quit = try String(contentsOf: directory.appendingPathComponent("osascript-arguments"), encoding: .utf8)
         #expect(quit.contains("ignoring application responses"))
         #expect(quit.contains("tell application \"Music\" to quit"))
+        let listed = try String(contentsOf: directory.appendingPathComponent("lsappinfo-arguments"), encoding: .utf8)
+        #expect(listed == "find\nbundleid=com.apple.Music\n")
         let reopen = try String(contentsOf: directory.appendingPathComponent("open-arguments"), encoding: .utf8)
         #expect(reopen == "-g\n-j\n-a\nMusic\n")
+    }
+
+    /// On 2026-12-06, LaunchServices let go of the Music that quit about 0.1
+    /// seconds after its process exited. `open` ran in between, sent the old
+    /// process a reopen event, and failed with -600.
+    @Test func musicIsReopenedOnlyOnceLaunchServicesLetsGoOfTheOneThatQuit() async throws {
+        let directory = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let standInMusic = try startStandInMusic()
+        defer { if standInMusic.isRunning { standInMusic.terminate() } }
+        let pid = standInMusic.processIdentifier
+        let osascript = try quittingOSAScript(in: directory, music: standInMusic)
+        let lsappinfo = try standIn("lsappinfo", in: directory, """
+            \(Self.countCalls)
+            if [ $calls -lt 3 ]; then echo 'ASN:0x0-0x418ce88d-"Music":'; else echo; touch "$here/released"; fi
+            """)
+        let open = try standIn("open", in: directory, """
+            [ -f "$here/released" ] || { echo '\(Self.launchServicesBusy)' >&2; exit 1; }
+            touch "$here/opened"
+            """)
+        let music = ScriptedMusicApp(timeout: 10, osascript: osascript, lsappinfo: lsappinfo, open: open, quitWait: 10,
+                                     musicProcess: { pid })
+
+        #expect(try await music.restart())
+
+        #expect(calls(lsappinfo) == 3)
+        #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("opened").path))
+    }
+
+    @Test func aReopenLaunchServicesRefusesIsRetried() async throws {
+        let directory = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let standInMusic = try startStandInMusic()
+        defer { if standInMusic.isRunning { standInMusic.terminate() } }
+        let pid = standInMusic.processIdentifier
+        let osascript = try quittingOSAScript(in: directory, music: standInMusic)
+        let lsappinfo = try standIn("lsappinfo", in: directory, "echo")
+        let open = try standIn("open", in: directory, """
+            \(Self.countCalls)
+            [ $calls -lt 2 ] && { echo '\(Self.launchServicesBusy)' >&2; exit 1; }
+            exit 0
+            """)
+        let music = ScriptedMusicApp(timeout: 10, osascript: osascript, lsappinfo: lsappinfo, open: open, quitWait: 10,
+                                     musicProcess: { pid })
+
+        #expect(try await music.restart())
+
+        #expect(calls(open) == 2)
+    }
+
+    /// On 2026-12-06, the run's sync opened Music half a second after
+    /// `open` failed, so the restart had worked.
+    @Test func aReopenThatFailsWhileANewMusicRunsCountsAsARestart() async throws {
+        let directory = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let oldMusic = try startStandInMusic()
+        defer { if oldMusic.isRunning { oldMusic.terminate() } }
+        let newMusic = try startStandInMusic()
+        defer { newMusic.terminate() }
+        let oldPID = oldMusic.processIdentifier, newPID = newMusic.processIdentifier
+        let quit = directory.appendingPathComponent("quit").path
+        let osascript = try quittingOSAScript(in: directory, music: oldMusic)
+        let lsappinfo = try standIn("lsappinfo", in: directory, "echo")
+        let open = try standIn("open", in: directory, """
+            \(Self.countCalls)
+            echo '\(Self.launchServicesBusy)' >&2
+            exit 1
+            """)
+        let music = ScriptedMusicApp(timeout: 10, osascript: osascript, lsappinfo: lsappinfo, open: open, quitWait: 10,
+                                     musicProcess: { access(quit, F_OK) == 0 ? newPID : oldPID })
+
+        #expect(try await music.restart())
+
+        #expect(calls(open) == 1)
+    }
+
+    @Test func aReopenThatKeepsFailingIsReportedWithoutOpensTrailingNewline() async throws {
+        let directory = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let standInMusic = try startStandInMusic()
+        defer { if standInMusic.isRunning { standInMusic.terminate() } }
+        let pid = standInMusic.processIdentifier
+        let osascript = try quittingOSAScript(in: directory, music: standInMusic)
+        let lsappinfo = try standIn("lsappinfo", in: directory, "echo")
+        let open = try standIn("open", in: directory, """
+            \(Self.countCalls)
+            echo '\(Self.launchServicesBusy)' >&2
+            exit 1
+            """)
+        let music = ScriptedMusicApp(timeout: 10, osascript: osascript, lsappinfo: lsappinfo, open: open, quitWait: 10,
+                                     musicProcess: { pid })
+
+        let error = await #expect(throws: RadioError.self) { try await music.restart() }
+
+        #expect(error?.description == "Couldn't reopen Music: \(Self.launchServicesBusy)")
+        #expect(calls(open) == 5)
+    }
+
+    /// Waiting for LaunchServices shares the quit's deadline; `open` then
+    /// goes ahead.
+    @Test func waitingForLaunchServicesEndsAtTheQuitDeadline() async throws {
+        let directory = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let standInMusic = try startStandInMusic()
+        defer { if standInMusic.isRunning { standInMusic.terminate() } }
+        let pid = standInMusic.processIdentifier
+        let osascript = try quittingOSAScript(in: directory, music: standInMusic)
+        let lsappinfo = try standIn("lsappinfo", in: directory, #"echo 'ASN:0x0-0x418ce88d-"Music":'"#)
+        let open = try standIn("open", in: directory, #"touch "$here/opened""#)
+        let music = ScriptedMusicApp(timeout: 10, osascript: osascript, lsappinfo: lsappinfo, open: open, quitWait: 1,
+                                     musicProcess: { pid })
+
+        #expect(try await music.restart())
+
+        #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("opened").path))
     }
 
     @Test func musicThatDoesntQuitIsLeftRunning() async throws {

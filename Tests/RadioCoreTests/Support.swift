@@ -579,6 +579,8 @@ final class FakeMusicApp: MusicApp {
         var activityError: String?
         /// Whether Music exits when asked to quit; nil when asking fails.
         var quits: Bool? = true
+        /// What asking Music to quit fails with.
+        var restartError = "Music couldn't quit"
         /// The value of `calls` at each restart Radio asked for.
         var restarts: [Int] = []
     }
@@ -607,7 +609,7 @@ final class FakeMusicApp: MusicApp {
         let calls = self.calls
         return try process.withLock { process in
             process.restarts.append(calls)
-            guard let quits = process.quits else { throw RadioError("Music couldn't quit") }
+            guard let quits = process.quits else { throw RadioError(process.restartError) }
             if quits {
                 process.footprint = 300 << 20
                 process.activity = MusicAppActivity(player: .stopped, frontmost: false)
