@@ -16,7 +16,7 @@ user clicked Music in the Dock a minute later, and then both appeared at
 once and the user closed them by hand. While they waited, Music answered
 scripting slowly; one query took 29 seconds.
 
-**How to apply:** test against stand-ins, as `MusicAppTests` does for
+**How to apply:** test against stand-ins, as `MusicMemoryTests` does for
 `osascript` and `log`, or read what Music.app already logged. If a check
 truly needs a live Music alert, ask the user first, and expect it to appear
 only once Music is opened.
