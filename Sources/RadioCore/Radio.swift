@@ -166,7 +166,14 @@ public actor Radio {
     /// Where alerts and reminders link. `bin/deploy` sets it from the
     /// checkout's `.env`; without one, it's `http://jubi.local:8102`.
     public nonisolated let dashboardURL: String
+    /// The Apple Music sign-in page, which answers only this Mac and
+    /// Tailscale: the dashboard's when that's a Tailscale name, and
+    /// localhost otherwise.
     public nonisolated let signInURL: String
+    /// The sign-in page and, when only this Mac can open it, where.
+    public nonisolated var signInDirections: String {
+        signInURL.hasPrefix("http://localhost") ? "\(signInURL) on the Mac mini" : signInURL
+    }
 
     /// Alert when a feed has failed for this long. Audacy's feed keeps about
     /// four hours of plays.
@@ -206,7 +213,6 @@ public actor Radio {
         playlistLimit: Int = 100,
         archiveLimit: Int = 10_000,
         dashboardURL: String? = nil,
-        signInURL: String = "http://localhost:8102/auth",
         now: @escaping @Sendable () -> Date = Date.init
     ) throws {
         try home.create()
@@ -222,7 +228,8 @@ public actor Radio {
         self.playlistLimit = playlistLimit
         self.archiveLimit = archiveLimit
         self.dashboardURL = dashboardURL.flatMap { $0.isEmpty ? nil : $0 } ?? "http://jubi.local:8102"
-        self.signInURL = signInURL
+        self.signInURL = URL(string: self.dashboardURL)?.host()?.lowercased().hasSuffix(".ts.net") == true
+            ? "\(self.dashboardURL)/auth" : "http://localhost:8102/auth"
         self.now = now
     }
 
@@ -336,7 +343,7 @@ public actor Radio {
     public func sync() async throws -> SyncReport {
         var report = SyncReport()
         guard let client = try client(requireUser: true) else {
-            report.skippedReason = "Apple Music isn't set up. Run `radio credentials set` and sign in at \(signInURL)."
+            report.skippedReason = "Apple Music isn't set up. Run `radio credentials set` and sign in at \(signInDirections)."
             return report
         }
         // Another process (launchd's run or a manual sync) may be syncing; two
@@ -518,7 +525,7 @@ public actor Radio {
         let sent = try await notifier.send(
             title: "Radio: Apple Music sign-in needed",
             message: "Apple Music rejected Radio's sign-in, so the playlists aren't updating. "
-                + "On the Mac mini, open \(signInURL) to sign in again.",
+                + "To sign in again, open \(signInDirections).",
             link: signInURL
         )
         if sent { try store.setMetaDate("auth.alert_sent_at", now()) }

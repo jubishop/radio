@@ -1,16 +1,17 @@
 import CryptoKit
 import Foundation
+import Network
 import RadioCore
 import Testing
 
 @Suite struct WebTests {
-    func request(_ method: String, _ path: String, form: String = "", headers: [String: String] = [:], loopback: Bool = false) -> WebRequest {
+    func request(_ method: String, _ path: String, form: String = "", headers: [String: String] = [:], trusted: Bool = false) -> WebRequest {
         let parts = path.split(separator: "?", maxSplits: 1)
         var query: [String: String] = [:]
         if parts.count > 1 {
             for item in URLComponents(string: "?" + parts[1])?.queryItems ?? [] { query[item.name] = item.value }
         }
-        return WebRequest(method: method, path: String(parts[0]), query: query, headers: headers, body: Data(form.utf8), isLoopback: loopback)
+        return WebRequest(method: method, path: String(parts[0]), query: query, headers: headers, body: Data(form.utf8), isFromThisMacOrTailnet: trusted)
     }
 
     func text(_ response: WebResponse) -> String { String(decoding: response.body, as: UTF8.self) }
@@ -397,16 +398,19 @@ import Testing
         #expect(try await harness.radio.heldSongs().contains { $0.id == missy.id })
     }
 
-    @Test func signInIsOnlyServedToThisMac() async throws {
+    /// Tailscale encrypts its traffic and admits only the user's devices, so
+    /// sign-in, with its developer token, is safe there but not on the home
+    /// network.
+    @Test func signInIsServedToThisMacAndTailnetOnly() async throws {
         let harness = try Harness()
         try await harness.radio.setCredentials(keyID: "KEY123", teamID: "TEAM456", keyPEM: P256.Signing.PrivateKey().pemRepresentation)
         let dashboard = Dashboard(radio: harness.radio)
 
         let remote = await dashboard.handle(request("GET", "/auth"))
-        let local = await dashboard.handle(request("GET", "/auth", loopback: true))
+        let local = await dashboard.handle(request("GET", "/auth", trusted: true))
         let remoteToken = await dashboard.handle(WebRequest(
             method: "POST", path: "/auth/token", query: [:], headers: [:],
-            body: Data(#"{"token":"stolen"}"#.utf8), isLoopback: false
+            body: Data(#"{"token":"stolen"}"#.utf8), isFromThisMacOrTailnet: false
         ))
 
         #expect(remote.status == 403)
@@ -417,12 +421,27 @@ import Testing
         #expect(try await harness.radio.appleMusicState() == .needsSignIn)
     }
 
+    @Test func connectionsFromThisMacAndTailscaleAreTrusted() {
+        func trusted(_ host: NWEndpoint.Host) -> Bool {
+            WebRequest.isThisMacOrTailnet(.hostPort(host: host, port: 50_000))
+        }
+        for host: NWEndpoint.Host in ["127.0.0.1", "::1", "100.64.0.1", "100.82.120.80", "100.127.255.254",
+                                     "fd7a:115c:a1e0::4c33:7851", "::ffff:100.82.120.80"] {
+            #expect(trusted(host), "\(host)")
+        }
+        for host: NWEndpoint.Host in ["192.168.1.20", "10.0.0.5", "100.63.255.255", "100.128.0.1",
+                                     "fd7a:115c:a1e1::1", "fe80::1", "::ffff:192.168.1.20"] {
+            #expect(!trusted(host), "\(host)")
+        }
+        #expect(!WebRequest.isThisMacOrTailnet(nil))
+    }
+
     @Test func onlyThisMacsOwnNamesAreServed() async throws {
         let harness = try Harness()
         try await harness.radio.setCredentials(keyID: "KEY123", teamID: "TEAM456", keyPEM: P256.Signing.PrivateKey().pemRepresentation)
         let dashboard = Dashboard(radio: harness.radio)
         func status(_ path: String, host: String) async -> Int {
-            await dashboard.handle(request("GET", path, headers: ["host": host], loopback: true)).status
+            await dashboard.handle(request("GET", path, headers: ["host": host], trusted: true)).status
         }
 
         // Tailscale assigns and resolves `.ts.net` names, so no other site
@@ -450,7 +469,7 @@ import Testing
         try await harness.radio.setCredentials(keyID: "KEY123", teamID: "TEAM456", keyPEM: P256.Signing.PrivateKey().pemRepresentation)
         let response = await Dashboard(radio: harness.radio).handle(WebRequest(
             method: "POST", path: "/auth/token", query: [:], headers: [:],
-            body: Data(#"{"token":"user-token"}"#.utf8), isLoopback: true
+            body: Data(#"{"token":"user-token"}"#.utf8), isFromThisMacOrTailnet: true
         ))
         #expect(response.status == 200)
         #expect(try await harness.radio.appleMusicState() == .connected(storefront: "us", signedInAt: harness.clock.now))
@@ -463,7 +482,7 @@ import Testing
         let response = await Dashboard(radio: harness.radio).handle(WebRequest(
             method: "POST", path: "/auth/token", query: [:],
             headers: ["host": "localhost:8102", "origin": "http://attacker.example"],
-            body: Data(#"{"token":"user-token"}"#.utf8), isLoopback: true
+            body: Data(#"{"token":"user-token"}"#.utf8), isFromThisMacOrTailnet: true
         ))
         #expect(response.status == 403)
         #expect(try await harness.radio.appleMusicState() == .needsSignIn)

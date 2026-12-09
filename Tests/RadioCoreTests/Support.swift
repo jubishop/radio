@@ -690,6 +690,8 @@ struct Harness {
 
     var pushLinks: [String] { pushFields("url") }
 
+    var pushMessages: [String] { pushFields("message") }
+
     private func pushFields(_ name: String) -> [String] {
         http.requests("POST https://api.pushover.net/").map { request in
             let fields = URLComponents(string: "?" + String(decoding: request.body ?? Data(), as: UTF8.self))?.queryItems ?? []

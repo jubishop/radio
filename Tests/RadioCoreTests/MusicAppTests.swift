@@ -509,7 +509,7 @@ import Testing
         #expect(counts == [1, 1, 1, 1])
         #expect(harness.music.playlists()["Radio Archive"] == ["Song (feat. Guest)"])
         let page = String(decoding: await Dashboard(radio: upgraded).handle(
-            WebRequest(method: "GET", path: "/playlists/new", query: [:], headers: [:], body: Data(), isLoopback: false)
+            WebRequest(method: "GET", path: "/playlists/new", query: [:], headers: [:], body: Data(), isFromThisMacOrTailnet: false)
         ).body, as: UTF8.self)
         #expect(page.contains("released 2001-01-01"))
         #expect(!page.contains("2020-01-01"))

@@ -7,7 +7,7 @@ import Testing
 /// ages by hour and decade, deep cuts, and the songs stations share.
 @Suite struct AgeTests {
     func request(_ path: String) -> WebRequest {
-        WebRequest(method: "GET", path: path, query: [:], headers: [:], body: Data(), isLoopback: false)
+        WebRequest(method: "GET", path: path, query: [:], headers: [:], body: Data(), isFromThisMacOrTailnet: false)
     }
 
     func page(_ harness: Harness, _ path: String) async -> String {

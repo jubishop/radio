@@ -22,7 +22,7 @@ public struct Dashboard: Sendable {
         do {
             switch (request.method, parts.count) {
             case ("GET", 0):
-                return .html(Pages.dashboard(try await radio.status(), signInURL: radio.signInURL))
+                return .html(Pages.dashboard(try await radio.status(), signIn: radio.signInDirections))
             case ("GET", 2) where parts[0] == "playlists":
                 guard let kind = Playlist.Kind.allCases.first(where: { Pages.path(of: $0) == request.path }) else {
                     return .html(Pages.notFound(), status: 404)
@@ -38,10 +38,12 @@ public struct Dashboard: Sendable {
             case ("POST", 3) where parts[0] == "review":
                 return await review(songID: Int64(parts[1]), action: parts[2], form: request.form)
             case ("GET", 1) where parts[0] == "auth":
-                guard request.isLoopback else { return .html(Pages.signInElsewhere(radio.signInURL), status: 403) }
+                guard request.isFromThisMacOrTailnet else { return .html(Pages.signInElsewhere(radio.signInDirections), status: 403) }
                 return .html(Pages.signIn(developerToken: try await radio.developerToken()))
             case ("POST", 2) where parts == ["auth", "token"]:
-                guard request.isLoopback else { return .text("Sign in from the Mac running Radio.", status: 403) }
+                guard request.isFromThisMacOrTailnet else {
+                    return .text("Sign in from the Mac running Radio or over Tailscale.", status: 403)
+                }
                 return await saveToken(request.body)
             default:
                 return .html(Pages.notFound(), status: 404)

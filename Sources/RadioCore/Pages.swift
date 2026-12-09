@@ -3,11 +3,13 @@ import Foundation
 /// Server-rendered HTML for the dashboard and the review email. Every
 /// dynamic value goes through `escape`.
 enum Pages {
-    static func dashboard(_ status: RadioStatus, signInURL: String) -> String {
+    /// `signIn` is where to sign in to Apple Music, such as
+    /// "http://localhost:8102/auth on the Mac mini".
+    static func dashboard(_ status: RadioStatus, signIn: String) -> String {
         var body = """
             <header>
               <h1>Radio</h1>
-              <p class="health">\(appleMusic(status.appleMusic, signInURL: signInURL))
+              <p class="health">\(appleMusic(status.appleMusic, signIn: signIn))
                 \(review(count: status.heldCount))
                 \(playlists(status))
                 <a class="pill chart" href="/charts">Charts</a>
@@ -38,14 +40,14 @@ enum Pages {
         return page(title: "Radio", body: body, refresh: true)
     }
 
-    private static func appleMusic(_ state: AppleMusicState, signInURL: String) -> String {
+    private static func appleMusic(_ state: AppleMusicState, signIn: String) -> String {
         switch state {
         case .notConfigured:
             return "<span class=\"pill bad\">Apple Music not set up · run <code>radio credentials set</code></span>"
         case .needsSignIn:
-            return "<span class=\"pill bad\">Apple Music sign-in needed · open <code>\(escape(signInURL))</code> on the Mac mini</span>"
+            return "<span class=\"pill bad\">Apple Music sign-in needed · open \(escape(signIn))</span>"
         case .rejected(let since):
-            return "<span class=\"pill bad\">Apple Music sign-in expired \(escape(displayTime(since))) · open <code>\(escape(signInURL))</code> on the Mac mini</span>"
+            return "<span class=\"pill bad\">Apple Music sign-in expired \(escape(displayTime(since))) · open \(escape(signIn))</span>"
         case .connected(let storefront, _):
             return "<span class=\"pill good\">Apple Music connected · \(escape(storefront.uppercased()))</span>"
         }
@@ -440,10 +442,11 @@ enum Pages {
         return page(title: "Sign in · Radio", body: body, refresh: false)
     }
 
-    static func signInElsewhere(_ signInURL: String) -> String {
+    static func signInElsewhere(_ signIn: String) -> String {
         page(title: "Sign in · Radio", body: """
-            <h1>Sign in on the Mac mini</h1>
-            <p>Apple Music sign-in only works on the Mac running Radio. Open <code>\(escape(signInURL))</code> there.</p>
+            <h1>Sign in on the Mac mini or over Tailscale</h1>
+            <p>Apple Music sign-in works only on the Mac running Radio and over Tailscale,
+            not across the home network. Open \(escape(signIn)).</p>
             """, refresh: false)
     }
 

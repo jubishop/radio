@@ -217,7 +217,7 @@ func main(_ arguments: [String]) async throws -> Int32 {
             else { throw UsageError(description: "Usage: radio credentials set --key-id ID --team-id ID --key-file AuthKey.p8") }
             let pem = try String(contentsOfFile: (keyFile as NSString).expandingTildeInPath, encoding: .utf8)
             try await radio.setCredentials(keyID: keyID, teamID: teamID, keyPEM: pem)
-            print("Saved MusicKit key \(keyID) for team \(teamID). Next, open \(radio.signInURL) on this Mac to sign in to Apple Music.")
+            print("Saved MusicKit key \(keyID) for team \(teamID). Next, open \(radio.signInDirections) to sign in to Apple Music.")
         case "show":
             guard let saved = try await radio.savedCredentials() else {
                 print("Apple Music isn't configured. Run `radio credentials set`.")
@@ -234,8 +234,8 @@ func main(_ arguments: [String]) async throws -> Int32 {
         let status = try await radio.status(recentPlays: 1, recentlyAdded: 0)
         switch status.appleMusic {
         case .notConfigured: print("Apple Music: not set up (run `radio credentials set`)")
-        case .needsSignIn: print("Apple Music: sign-in needed (open \(radio.signInURL) on this Mac)")
-        case .rejected(let since): print("Apple Music: sign-in rejected since \(displayTime(since)) (open \(radio.signInURL) on this Mac)")
+        case .needsSignIn: print("Apple Music: sign-in needed (open \(radio.signInDirections))")
+        case .rejected(let since): print("Apple Music: sign-in rejected since \(displayTime(since)) (open \(radio.signInDirections))")
         case .connected(let storefront, let signedInAt):
             print("Apple Music: connected (\(storefront)), signed in \(signedInAt.map(displayTime) ?? "at an unknown time")")
         }

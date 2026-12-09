@@ -46,8 +46,11 @@ six months.
    `radio credentials set --key-id <KEYID> --team-id 34TKMKM889 --key-file ~/Downloads/AuthKey_<KEYID>.p8`.
    Radio copies the key into its data directory, so the download can be
    deleted afterward.
-4. On the Mac mini, open <http://localhost:8102/auth> and sign in with the
-   Apple ID that owns the library. Sign-in works only from the Mac mini.
+4. Open `/auth` on the dashboard's Tailscale name, such as
+   `http://mac-mini.tail1234.ts.net:8102/auth`, from any device on the
+   tailnet, or <http://localhost:8102/auth> on the Mac mini, and sign in with
+   the Apple ID that owns the library. Sign-in is refused across the home
+   network.
 
 The next scheduled run matches songs and creates four playlists, which every
 station feeds. Run `radio sync` to do it immediately.
@@ -201,8 +204,8 @@ Tailscale name, such as
 `RADIO_DASHBOARD_URL=http://mac-mini.tail1234.ts.net:8102`, so the links open
 on any device on the tailnet, then run `bin/deploy`. Without it, they link to
 `http://jubi.local:8102`, which opens only on the home network. The sign-in
-alert still links to `http://localhost:8102/auth`, since sign-in works only on
-the Mac itself.
+alert links to the Tailscale name's `/auth` too, and without one, to
+`http://localhost:8102/auth` on the Mac mini.
 
 ## Stop or remove
 

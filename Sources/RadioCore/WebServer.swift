@@ -8,16 +8,40 @@ public struct WebRequest: Sendable {
     public var query: [String: String]
     public var headers: [String: String]
     public var body: Data
-    /// True when the request came from this Mac.
-    public var isLoopback: Bool
+    /// True when the request came from this Mac or over Tailscale, which
+    /// encrypts it and admits only the user's own devices.
+    public var isFromThisMacOrTailnet: Bool
 
-    public init(method: String, path: String, query: [String: String], headers: [String: String], body: Data, isLoopback: Bool) {
+    public init(method: String, path: String, query: [String: String], headers: [String: String], body: Data,
+                isFromThisMacOrTailnet: Bool) {
         self.method = method
         self.path = path
         self.query = query
         self.headers = headers
         self.body = body
-        self.isLoopback = isLoopback
+        self.isFromThisMacOrTailnet = isFromThisMacOrTailnet
+    }
+
+    /// True for a loopback address or one Tailscale assigns: 100.64.0.0/10
+    /// or fd7a:115c:a1e0::/48. Tailscale routes replies to those addresses
+    /// through its tunnel, so a home-network device can't pose as one.
+    public static func isThisMacOrTailnet(_ endpoint: NWEndpoint?) -> Bool {
+        guard case .hostPort(let host, _) = endpoint else { return false }
+        func isTailscale(_ address: IPv4Address) -> Bool {
+            let bytes = address.rawValue
+            return bytes[0] == 100 && bytes[1] & 0xC0 == 64
+        }
+        switch host {
+        case .ipv4(let address):
+            return address.isLoopback || isTailscale(address)
+        case .ipv6(let address):
+            if let mapped = address.asIPv4 { return mapped.isLoopback || isTailscale(mapped) }
+            return address.isLoopback || address.rawValue.starts(with: [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0])
+        case .name(let name, _):
+            return name == "localhost"
+        @unknown default:
+            return false
+        }
     }
 
     /// Fields of an `application/x-www-form-urlencoded` body.
@@ -130,7 +154,9 @@ public final class WebServer: Sendable {
             if let first = buffer.first, !(UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(first) {
                 return connection.cancel()
             }
-            if let request = parseRequest(buffer, isLoopback: isLoopback(connection.currentPath?.remoteEndpoint)) {
+            if let request = parseRequest(
+                buffer, isFromThisMacOrTailnet: WebRequest.isThisMacOrTailnet(connection.currentPath?.remoteEndpoint)
+            ) {
                 let handler = self.handler
                 Task {
                     let response = await handler(request)
@@ -145,18 +171,8 @@ public final class WebServer: Sendable {
     }
 }
 
-private func isLoopback(_ endpoint: NWEndpoint?) -> Bool {
-    guard case .hostPort(let host, _) = endpoint else { return false }
-    switch host {
-    case .ipv4(let address): return address.isLoopback
-    case .ipv6(let address): return address.isLoopback || address.asIPv4?.isLoopback == true
-    case .name(let name, _): return name == "localhost"
-    @unknown default: return false
-    }
-}
-
 /// Parses a complete request, or returns nil if more bytes are needed.
-func parseRequest(_ data: Data, isLoopback: Bool) -> WebRequest? {
+func parseRequest(_ data: Data, isFromThisMacOrTailnet: Bool) -> WebRequest? {
     guard let headerEnd = data.firstRange(of: Data("\r\n\r\n".utf8)) else { return nil }
     let head = String(decoding: data[..<headerEnd.lowerBound], as: UTF8.self)
     var lines = head.components(separatedBy: "\r\n")
@@ -179,7 +195,7 @@ func parseRequest(_ data: Data, isLoopback: Bool) -> WebRequest? {
         query: query,
         headers: headers,
         body: Data(data[bodyStart..<(bodyStart + length)]),
-        isLoopback: isLoopback
+        isFromThisMacOrTailnet: isFromThisMacOrTailnet
     )
 }
 

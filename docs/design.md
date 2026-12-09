@@ -814,9 +814,23 @@ Changed 2026-10-19. The user asked for alert links to use the Tailscale name,
 kept in a file in the checkout that Git ignores. `bin/deploy` reads
 `RADIO_DASHBOARD_URL` from the checkout's `.env` and sets it in both
 LaunchAgents' environment. Without it, links fall back to
-`http://jubi.local:8102`. The sign-in alert still links to `localhost`, since
-sign-in works only on the Mac, and the review email no longer says its link
-opens only on the home network.
+`http://jubi.local:8102`. The review email no longer says its link opens only
+on the home network.
+
+Changed 2026-12-08. The user asked for Apple Music sign-in to work over
+Tailscale, after an expired sign-in alert sent them to `localhost` on the Mac
+mini. The sign-in page and its token post now answer connections from
+Tailscale addresses, 100.64.0.0/10 and fd7a:115c:a1e0::/48, as well as this
+Mac. Tailscale encrypts that traffic and admits only the user's devices, so
+the developer token still never crosses the home network unencrypted, and
+other devices on the home network still get a 403. The check reads the
+connection's source address, not `Host`, since any device can send a `.ts.net`
+`Host`. When `RADIO_DASHBOARD_URL` is a `.ts.net` name, the sign-in alert, the
+dashboard, and the CLI point at its `/auth`; otherwise they keep
+`http://localhost:8102/auth` on the Mac mini. On 2026-12-08, iOS Safari in the
+Simulator loaded the page over plain HTTP at the `.ts.net` name, MusicKit
+started, and Apple's account sign-in opened; a full sign-in wasn't tried, as it
+needs the user's Apple ID.
 
 ### Make the page a home-network activity dashboard
 
@@ -1121,9 +1135,9 @@ explicitly approved them.
   "Alt 102.1" on 2026-10-13, once its access was approved. Each sync also
   matches any held song whose stored candidates the current rules accept.
 - **Apple sign-in:** the dashboard's `/auth` page runs MusicKit JS and
-  accepts only loopback requests, so it's opened at `http://localhost:8102/auth`
-  on the Mac mini. That page receives a developer token, which shouldn't
-  travel over the home network.
+  answers only this Mac and [Tailscale](#open-the-dashboard-over-tailscale)
+  devices, since it receives a developer token, which shouldn't travel over
+  the home network unencrypted.
 - **One sync at a time:** a sync takes an exclusive lock on `sync.lock` in the
   data directory, and a sync that finds it held skips with "Another sync is
   running." The lock was added on 2026-10-13, after overlapping syncs had
