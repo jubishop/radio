@@ -86,15 +86,15 @@ decisions, the constraints they rest on, and the questions still open. Feed deta
   "Radio", which held 16,515 entries, as a later item describes. It found
   3,840 blocks of 96 to 112 KB, about one for each change to "Radio
   Archive", with 1,758. A run that day made 22 changes to each of the two
-  and added exactly 22 blocks of 912 KB and 22 of 112 KB. Charging each run's changes at those sizes
-  predicts the growth until the next run, 31.6 MB against 32.8 MB on
-  average over 116 runs from 2026-12-07 on. Reading keeps nothing: 20 of
-  the searches an edit makes, 5 reads of every track's listens, and 20
-  reads of the player state, each in its own `osascript` process or all in
-  one, added no block and under 0.2 MB. Without changes, Music grew under
-  1 MB in each of two quiet stretches of 10 and 15 minutes between runs,
-  and about 4 MB a run, 0.35 GB a day, of the logged growth isn't explained
-  by changes.
+  and added exactly 22 blocks of 912 KB and 22 of 112 KB. Charging each
+  run's changes at those sizes predicts the growth until the next run,
+  31.6 MB against 32.8 MB on average over 116 runs from 2026-12-07 on, and
+  a line fitted to those runs leaves about 4 MB a run, 0.35 GB a day, that
+  changes don't explain. Reading keeps nothing: 20 of the searches an edit
+  makes, 5 reads of every track's listens, and 20 reads of the player
+  state, each in its own `osascript` process or all in one, added no block
+  and under 0.2 MB. Without changes, Music grew under 1 MB in each of two
+  quiet stretches of 10 and 15 minutes between runs.
 - **Something copies a whole playlist's entries again.** On 2026-12-13,
   "Radio" held the 99 songs Radio had placed plus "Flower In A Hurricane
   [From GTAVI: Original Score]" 16,384 times and blink-182's "ONE MORE TIME"
