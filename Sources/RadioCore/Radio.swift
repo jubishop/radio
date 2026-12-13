@@ -21,6 +21,8 @@ public struct PlaylistChanges: Equatable, Sendable {
     /// Songs not placed yet: ones whose library track hasn't reached
     /// Music.app, and those played after one, which wait to keep play order.
     public var waiting = 0
+    /// Extra entries of songs the playlist held more than once.
+    public var duplicatesRemoved = 0
 }
 
 public struct SyncReport: Sendable {

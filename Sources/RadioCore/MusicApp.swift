@@ -117,6 +117,9 @@ public protocol MusicApp: Sendable {
     func perform(_ action: MusicAppAction, playlist: MusicAppPlaylist, song: MusicAppSong) async throws -> MusicAppResult
     /// Every library track's plays, skips, and marks.
     func listens() async throws -> [TrackListens]
+    /// Leaves one entry for each track the playlist with this persistent ID
+    /// holds more than once, and returns how many entries it removed.
+    func removeDuplicates(inPlaylist id: String) async throws -> Int
     /// Whether Music.app has changed the library from an out-of-date copy
     /// of it since `date`. Music.app stops taking in the library's changes
     /// while an alert waits for it to be opened, so it can't find songs the
@@ -189,6 +192,40 @@ public struct ScriptedMusicApp: MusicApp {
 
     public func listens() async throws -> [TrackListens] {
         Self.listens(fromOutput: try await runOSAScript(Self.listensScript, arguments: []))
+    }
+
+    /// Reads the playlist's track IDs, which changes nothing, and asks
+    /// Music.app to change the playlist only when a track repeats.
+    public func removeDuplicates(inPlaylist id: String) async throws -> Int {
+        let tracks = try await runOSAScript(Self.trackIDsScript, arguments: [id])
+        guard let repeated = Self.repeatedTracks(fromOutput: tracks) else {
+            throw RadioError("Unexpected reply from Music: \(tracks.prefix(200))")
+        }
+        guard !repeated.isEmpty else { return 0 }
+        let arguments = [id] + repeated.prefix(Self.repeatedTracksPerCall).map(String.init)
+        let output = try await runOSAScript(Self.removeDuplicatesScript, arguments: arguments)
+        if output == "no-playlist" { return 0 }
+        guard output.hasPrefix("removed "), let removed = Int(output.dropFirst("removed ".count)) else {
+            throw RadioError("Unexpected reply from Music: \(output)")
+        }
+        return removed
+    }
+
+    /// At most this many tracks lose their extra entries in one call, so
+    /// one stays well within the timeout; a sync finishes the rest.
+    static let repeatedTracksPerCall = 100
+
+    /// The database IDs the track IDs script lists more than once, in the
+    /// order they first appear: empty when none repeats or the playlist is
+    /// missing, and nil for any other reply.
+    public static func repeatedTracks(fromOutput output: String) -> [Int]? {
+        if output == "no-playlist" { return [] }
+        guard output.hasPrefix("tracks") else { return nil }
+        let ids = output.dropFirst("tracks".count).split(separator: " ").compactMap { Int($0) }
+        var counts: [Int: Int] = [:]
+        for id in ids { counts[id, default: 0] += 1 }
+        var seen = Set<Int>()
+        return ids.filter { counts[$0]! > 1 && seen.insert($0).inserted }
     }
 
     /// Looks in the unified log for the library agent's note that Music.app
@@ -514,6 +551,58 @@ public struct ScriptedMusicApp: MusicApp {
                     return "removed " & targetID
                 end try
                 return "placed " & targetID
+            end tell
+        end run
+        """
+
+    /// Lists the database ID of each of the playlist's entries, about a
+    /// third of a second for 16,515 on 2026-12-13.
+    static let trackIDsScript = """
+        on run argv
+            set playlistID to item 1 of argv
+            tell application "Music"
+                set found to (every user playlist whose persistent ID is playlistID)
+                if (count of found) is not 1 then return "no-playlist"
+                set trackIDs to database ID of every track of (item 1 of found)
+            end tell
+            set AppleScript's text item delimiters to " "
+            return "tracks " & (trackIDs as text)
+        end run
+        """
+
+    /// For each track ID after the playlist's, deletes every entry of a
+    /// track the playlist holds more than once and adds its library track
+    /// back, which appends it, as placing does; script positions follow the
+    /// playlist's view sort, so the extra entries can't be picked out.
+    /// Music's scripting has a `copies` term, so the count has another name.
+    static let removeDuplicatesScript = """
+        on run argv
+            set playlistID to item 1 of argv
+            set trackIDs to {}
+            repeat with i from 2 to count of argv
+                set end of trackIDs to (item i of argv) as integer
+            end repeat
+            tell application "Music"
+                set found to (every user playlist whose persistent ID is playlistID)
+                if (count of found) is not 1 then return "no-playlist"
+                set target to item 1 of found
+                set removedCount to 0
+                repeat with trackID in trackIDs
+                    set trackID to contents of trackID
+                    set entryCount to count of (every track of target whose database ID is trackID)
+                    if entryCount > 1 then
+                        set libraryTracks to (every track of library playlist 1 whose database ID is trackID)
+                        delete (every track of target whose database ID is trackID)
+                        set removedCount to removedCount + entryCount
+                        if (count of libraryTracks) > 0 then
+                            try
+                                duplicate (item 1 of libraryTracks) to target
+                                set removedCount to removedCount - 1
+                            end try
+                        end if
+                    end if
+                end repeat
+                return "removed " & removedCount
             end tell
         end run
         """

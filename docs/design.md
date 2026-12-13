@@ -73,8 +73,39 @@ decisions, the constraints they rest on, and the questions still open. Feed deta
   that day, `proc_pid_rusage` reported a 387 MB physical footprint, the
   figure in Activity Monitor's Memory column, and 661 MB resident. On
   2026-12-06 at 5:27 PM PST, the same process's footprint was 7.1 GB and
-  its resident size 1.5 GB, an average growth of about 2.8 GB a day. What
-  makes it grow, and whether Radio's scripting does, isn't known yet.
+  its resident size 1.5 GB, an average growth of about 2.8 GB a day.
+  Between Radio's restarts from 2026-12-07 to 2026-12-13, while Music was
+  stopped or paused, it grew 2.7 to 3.0 GB a day. The next item explains
+  most of it.
+- **Music.app keeps a copy of a playlist's entries each time it changes the
+  playlist.** Each copy takes about 56 bytes an entry, and Music keeps it
+  until it quits. Adding a song is one change, dropping one is one, and
+  moving one is two, since Radio deletes its entry and adds it back. On
+  2026-12-13, 30 hours after a restart, `heap` found 3,834 blocks of 912 KB
+  in Music, 3.4 GB of its 4.0 GB footprint, about one for each change to
+  "Radio", which held 16,515 entries, as a later item describes. It found
+  3,840 blocks of 96 to 112 KB, about one for each change to "Radio
+  Archive", with 1,758. A run that day made 22 changes to each of the two
+  and added exactly 22 blocks of 912 KB and 22 of 112 KB. Charging each run's changes at those sizes
+  predicts the growth until the next run, 31.6 MB against 32.8 MB on
+  average over 116 runs from 2026-12-07 on. Reading keeps nothing: 20 of
+  the searches an edit makes, 5 reads of every track's listens, and 20
+  reads of the player state, each in its own `osascript` process or all in
+  one, added no block and under 0.2 MB. Without changes, Music grew under
+  1 MB in each of two quiet stretches of 10 and 15 minutes between runs,
+  and about 4 MB a run, 0.35 GB a day, of the logged growth isn't explained
+  by changes.
+- **Something copies a whole playlist's entries again.** On 2026-12-13,
+  "Radio" held the 99 songs Radio had placed plus "Flower In A Hurricane
+  [From GTAVI: Original Score]" 16,384 times and blink-182's "ONE MORE TIME"
+  32 times, as 32 runs of 512 copies of the first, each followed by one of
+  the second. That fits a playlist appended to itself 14 times, with Radio's
+  edits clearing the copies of the songs it holds, since placing and
+  dropping delete every entry of a track. Radio held neither song there:
+  Apple had renamed the first's library track from the catalog's "Flower In
+  A Hurricane [from GTAVI]", so Radio couldn't find its entry to drop it.
+  What copies the entries isn't known; the other three playlists held no
+  copies.
 - **Music.app finds a song only by title and artist.** Two catalog songs with
   the same title and artist, such as "STAY" on an album and on its single,
   are one entry to Music.app's scripting, which compares them ignoring case.
@@ -344,8 +375,45 @@ The tradeoffs:
 
 - Music can stay over 4 GB while it plays; Radio waits until it stops or
   stays paused.
-- It treats the symptom. Whether Radio's scripting makes Music grow is a
-  separate question, which the logged footprints help answer.
+- It treats the symptom. The logged footprints showed that Music grows with
+  each of Radio's playlist changes, by the size of the playlist it changed
+  ([constraints](#constraints)), so Radio also
+  [keeps one entry per track](#keep-one-entry-per-track-in-each-playlist).
+
+### Keep one entry per track in each playlist
+
+Adopted 2026-12-13 for jubishop/radio#10, whose decisions call for changing
+the scripting behind a meaningful share of Music's growth. Music.app
+[keeps a copy of a playlist's entries](#constraints) each time it changes
+the playlist, and copies of two songs had swollen "Radio" to 16,515 entries,
+so changes to it made up 85% of Music's footprint 30 hours after a restart:
+
+- **Check:** before a sync edits a playlist, Music.app lists the database
+  ID of each of its entries. That took about a third of a second for
+  16,515, and only the first read of a playlist added to Music's footprint,
+  under 7 MB.
+- **Fix:** for each track listed more than once, up to 100 a sync, Music.app
+  deletes all of its entries and adds its library track back, the way
+  placing moves a song, since script positions follow the playlist's view
+  sort and can't pick out the extra entries. The run log's `Sync:` line
+  counts them, such as `Radio: removed duplicates 16414`.
+- **Scope:** any repeated track keeps one entry, whether Radio placed it or
+  not, and an entry Radio doesn't hold stays, as a song added by hand
+  would.
+
+The tradeoffs:
+
+- A repeated song moves to the end of the playlist until Radio places it
+  again. Radio places neither of the two repeated on 2026-12-13, and
+  jubishop/radio#15 tracks the one it can't find.
+- Radio can't stop whatever copies the entries, only clear the copies at
+  its next sync, at a cost of two changes per repeated track.
+
+Removing the copies is expected to cut Music's growth from about 2.8 GB to
+about 0.5 GB a day, so it reaches 4 GB in about a week rather than 30
+hours. "Radio Archive"'s changes, about 0.3 GB a day at 1,758 entries,
+become the largest share, and grow with the archive (jubishop/radio#14).
+jubishop/radio#13 measures the result a week after the deploy.
 
 ### Support many stations
 

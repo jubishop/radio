@@ -212,6 +212,42 @@ import Testing
         #expect(try await harness.radio.run().music?.restart == .restarted)
     }
 
+    // MARK: Duplicate entries
+
+    /// Something outside Radio copied every entry of "Radio" again and
+    /// again until, on 2026-12-13, Music.app held one song there 16,384
+    /// times. Music.app keeps a copy of a playlist's entries each time it
+    /// changes the playlist, so each of Radio's edits to it held on to
+    /// another 912 KB.
+    @Test func aPlaylistWhoseEntriesWereCopiedKeepsOneEntryPerSong() async throws {
+        let harness = try await harnessWithSongs(["A", "B", "C"])
+        harness.music.doublePlaylist("Radio")
+        harness.music.doublePlaylist("Radio")
+        harness.clock.advance(hours: 0.25)
+
+        let sync = try await harness.radio.run().sync
+
+        #expect(harness.music.playlists()["Radio"] == ["A", "B", "C"])
+        #expect(sync.playlists["Radio"]?.duplicatesRemoved == 9)
+        #expect(sync.playlists["Radio Archive"]?.duplicatesRemoved == 0)
+    }
+
+    /// Of the songs held 16,384 and 32 times on 2026-12-13, Radio held
+    /// neither, since it couldn't find one after Apple renamed its track.
+    /// Radio leaves one entry, as it would a song added by hand.
+    @Test func aSongRadioDoesntHoldKeepsOneEntry() async throws {
+        let harness = try await harnessWithSongs(["A", "B"])
+        harness.music.addToCatalog("Other", "X")
+        harness.music.addByHand("X", to: "Radio")
+        harness.music.addByHand("X", to: "Radio")
+        harness.clock.advance(hours: 0.25)
+
+        let sync = try await harness.radio.run().sync
+
+        #expect(harness.music.playlists()["Radio"] == ["A", "B", "X"])
+        #expect(sync.playlists["Radio"]?.duplicatesRemoved == 1)
+    }
+
     // MARK: Commands
 
     /// Writes an executable stand-in for a command.
@@ -451,5 +487,36 @@ import Testing
 
         #expect(standInMusic.isRunning)
         #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("opened").path))
+    }
+
+    /// Reading a playlist's tracks doesn't change it, so Music.app is asked
+    /// to remove entries only for the tracks it lists more than once.
+    @Test func entriesAreRemovedOnlyForTracksListedMoreThanOnce() async throws {
+        let directory = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let osascript = try standIn("osascript", in: directory, """
+            case "$2" in
+            *"database ID of every track of"*) cat "$here/tracks" ;;
+            *) shift 2; printf '%s\\n' "$@" > "$here/removed"; echo "removed 4" ;;
+            esac
+            """)
+        let music = ScriptedMusicApp(timeout: 10, osascript: osascript)
+        let removed = directory.appendingPathComponent("removed")
+        func tracks(_ text: String) throws {
+            try text.write(to: directory.appendingPathComponent("tracks"), atomically: true, encoding: .utf8)
+        }
+
+        try tracks("tracks 7 5 7 9 5 7\n")
+        #expect(try await music.removeDuplicates(inPlaylist: "F4CE42B85D1F6855") == 4)
+        #expect(try String(contentsOf: removed, encoding: .utf8) == "F4CE42B85D1F6855\n7\n5\n")
+
+        try FileManager.default.removeItem(at: removed)
+        for reply in ["tracks 7 5 9", "tracks ", "no-playlist"] {
+            try tracks(reply)
+            #expect(try await music.removeDuplicates(inPlaylist: "F4CE42B85D1F6855") == 0)
+        }
+        #expect(!FileManager.default.fileExists(atPath: removed.path))
+        try tracks("Music got confused")
+        await #expect(throws: RadioError.self) { try await music.removeDuplicates(inPlaylist: "F4CE42B85D1F6855") }
     }
 }

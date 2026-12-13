@@ -392,6 +392,29 @@ final class FakeAppleMusic: Sendable {
         }
     }
 
+    /// Appends a copy of every entry of a playlist to both copies, as
+    /// something outside Radio did to "Radio" until Music.app held one
+    /// song 16,384 times on 2026-12-13.
+    func doublePlaylist(_ name: String) {
+        editByHand { library in
+            for (id, playlist) in library.playlists where playlist.name == name {
+                library.playlists[id]!.songIDs += playlist.songIDs
+            }
+        }
+    }
+
+    /// Adds a song's library track to the end of a playlist the way a
+    /// person would in Music.
+    func addByHand(_ title: String, to name: String) {
+        let ids = catalog.withLock { $0 }.filter { $0.name == title }.map(\.id)
+        editByHand { library in
+            library.songIDs.formUnion(ids)
+            for (id, playlist) in library.playlists where playlist.name == name {
+                library.playlists[id]!.songIDs += ids
+            }
+        }
+    }
+
     func renamePlaylist(_ name: String, to newName: String) {
         editByHand { library in
             for (id, playlist) in library.playlists where playlist.name == name {
@@ -515,6 +538,24 @@ final class FakeAppleMusic: Sendable {
         }
     }
 
+    /// Music.app leaving one entry per track: deletes each repeated track's
+    /// entries and adds the track back at the end, in the order the tracks
+    /// first appear. Returns how many entries it removed.
+    func musicAppRemoveDuplicates(inPlaylist target: String) -> Int {
+        change { state in
+            guard let id = state.mac.playlists.keys.first(where: { "M-\($0)" == target }) else { return 0 }
+            let entries = state.mac.playlists[id]!.songIDs
+            var seen = Set<String>()
+            let repeated = entries.filter { song in entries.count(where: { $0 == song }) > 1 && seen.insert(song).inserted }
+            guard !repeated.isEmpty else { return 0 }
+            let before = entries.count
+            state.mac.playlists[id]!.songIDs.removeAll(where: repeated.contains)
+            state.mac.playlists[id]!.songIDs += repeated.filter(state.mac.songIDs.contains)
+            state.edited.insert(id)
+            return before - state.mac.playlists[id]!.songIDs.count
+        }
+    }
+
     func setUserTokenStatus(_ status: Int) {
         userStatus.withLock { $0 = status }
     }
@@ -568,6 +609,14 @@ final class FakeMusicApp: MusicApp {
     func listens() async throws -> [TrackListens] {
         if let failure = state.withLock({ $0.failure }) { throw RadioError(failure) }
         return music.musicAppListens()
+    }
+
+    /// Counted in `calls` only when it removes an entry.
+    func removeDuplicates(inPlaylist id: String) async throws -> Int {
+        if let failure = state.withLock({ $0.failure }) { throw RadioError(failure) }
+        let removed = music.musicAppRemoveDuplicates(inPlaylist: id)
+        if removed > 0 { state.withLock { $0.calls += 1 } }
+        return removed
     }
 
     /// Music.app's process.

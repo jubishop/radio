@@ -152,15 +152,16 @@ extension Radio {
         if music.failure == nil { try store.setMeta(Store.renameKey, nil) }
     }
 
-    /// Drops songs that more recent ones have pushed out, then places new
-    /// and re-played songs at the end in play order, so the playlist ends
-    /// with the most recent play. A song whose library track hasn't reached
-    /// Music.app holds back the songs played after it, for up to the sync
-    /// delay.
+    /// Leaves one entry per track, drops songs that more recent ones have
+    /// pushed out, then places new and re-played songs at the end in play
+    /// order, so the playlist ends with the most recent play. A song whose
+    /// library track hasn't reached Music.app holds back the songs played
+    /// after it, for up to the sync delay.
     private func syncPlaylist(_ kind: Playlist.Kind, client: AppleMusicClient,
                               music: inout MusicAppSession) async throws -> PlaylistChanges {
         var playlist = try store.playlist(kind)
         var changes = PlaylistChanges()
+        changes.duplicatesRemoved = await removeDuplicates(from: playlist, music: &music)
         for track in try store.tracksToDrop(from: kind, limit: limit(of: kind)) {
             guard let song = track.song else { continue }
             guard try await removeEntry(catalogID: track.catalogID, song: song, playlist: &playlist, music: &music) else { break }
@@ -255,6 +256,23 @@ extension Radio {
         guard !ids.isEmpty else { return }
         try await client.addToLibrary(songIDs: ids)
         try store.recordLibraryRequests(ids, at: now())
+    }
+
+    /// Leaves one entry per track in the playlist before the sync edits it.
+    /// Music.app keeps a copy of a playlist's entries each time it changes
+    /// the playlist, and on 2026-12-13 "Radio" held one song 16,384 times,
+    /// so each edit kept 912 KB and Music grew by about 2.8 GB a day. See
+    /// docs/design.md.
+    private func removeDuplicates(from playlist: Playlist, music: inout MusicAppSession) async -> Int {
+        guard let musicApp, music.failure == nil, let id = playlist.musicID else { return 0 }
+        do {
+            let removed = try await musicApp.removeDuplicates(inPlaylist: id)
+            music.succeeded = true
+            return removed
+        } catch {
+            music.failure = String(describing: error)
+            return 0
+        }
     }
 
     /// Removes a song's entry through Music.app. Returns true once the entry
