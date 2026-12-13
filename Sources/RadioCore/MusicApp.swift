@@ -32,7 +32,7 @@ public struct MusicAppPlaylist: Sendable {
 
 /// A song as Music.app finds it: by title and artist, since Music.app
 /// scripting has no catalog IDs, preferring a library track from the album.
-public struct MusicAppSong: Sendable {
+public struct MusicAppSong: Equatable, Sendable {
     public var name: String
     public var artist: String
     public var album: String
@@ -48,6 +48,8 @@ public struct MusicAppSong: Sendable {
     static func key(name: String, artist: String) -> String {
         name.lowercased() + "\u{1F}" + artist.lowercased()
     }
+
+    var key: String { Self.key(name: name, artist: artist) }
 }
 
 /// How often the user played and skipped a library track in Music, as its

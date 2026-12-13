@@ -197,6 +197,26 @@ import Testing
         #expect(harness.http.requests("POST https://api.typesafe.ai/").count == 1)
     }
 
+    @Test func undoingAPickOfASongAppleRenamedStillTakesItOutOfThePlaylists() async throws {
+        let harness = try Harness()
+        try await harness.signIn()
+        _ = try await harness.radio.addStation(slug: "alt1021rva")
+        harness.music.addToCatalog("Nirvana", "Come As You Are (Live)")
+        harness.play("Nirvana", "Come As You Are")
+        _ = try await harness.radio.run()
+        let held = try #require(try await harness.radio.heldSongs().first)
+        _ = try await harness.radio.match(songID: held.id, choice: .candidate(0))
+        _ = try await harness.radio.sync()
+        harness.music.renameInCatalog("Come As You Are (Live)", to: "Come As You Are (Live At The Paramount)")
+
+        try await harness.radio.undo(songID: held.id)
+        let report = try await harness.radio.sync()
+
+        #expect(report.removed == 1)
+        #expect(report.renamed == 1)
+        #expect(harness.music.playlists()["Radio"] == [])
+    }
+
     @Test func aSongSentBackStaysForReviewUntilPicked() async throws {
         let harness = try Harness()
         try await harness.signIn()

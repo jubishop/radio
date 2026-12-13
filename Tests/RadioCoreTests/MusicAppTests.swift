@@ -1,6 +1,7 @@
 import Foundation
 import RadioCore
 import SQLite3
+import Synchronization
 import Testing
 
 @Suite struct MusicAppTests {
@@ -601,6 +602,70 @@ import Testing
         harness.play("Band", "C")
         _ = try await harness.radio.run()
         #expect(harness.music.playlists()["Radio"] == ["B", "C"])
+        #expect(try await harness.radio.status().playlistCount == 2)
+    }
+
+    /// Apple renamed "Flower In A Hurricane [from GTAVI]" and its library
+    /// track on 2026-11-02, so Music.app no longer found it by the title
+    /// Radio had stored: it stayed out of "Radio" though stations kept
+    /// playing it (jubishop/radio#15).
+    @Test func aSongAppleRenamedIsStillMovedAndCommented() async throws {
+        let harness = try await harnessWithSongs(["A", "B", "C"])
+        harness.music.renameInCatalog("A", to: "A [Original Score]")
+        harness.clock.advance(hours: 2)
+        let lookups = harness.http.requests("GET https://api.music.apple.com/v1/catalog/us/songs?").count
+        harness.play("Band", "A")
+        let sync = try await harness.radio.run().sync
+
+        #expect(harness.music.playlists()["Radio"] == ["B", "C", "A [Original Score]"])
+        #expect(harness.music.playlists()["Radio Archive"] == ["B", "C", "A [Original Score]"])
+        #expect(harness.music.comment(of: "A [Original Score]") == "📻 \(minute(harness.clock.now)) · Alt 102.1 ×2")
+        #expect(sync.renamed == 1)
+        // Apple was asked once about the song, though Music.app missed it
+        // in every playlist and for its comment.
+        #expect(harness.http.requests("GET https://api.music.apple.com/v1/catalog/us/songs?").count == lookups + 1)
+    }
+
+    /// Radio forgot the entry of the song Apple renamed as removed by hand,
+    /// so "Radio" kept it after it fell out.
+    @Test func aSongAppleRenamedIsStillDropped() async throws {
+        let harness = try await harnessWithSongs(["A", "B"], playlistLimit: 2)
+        harness.music.addToCatalog("Band", "C")
+        harness.music.renameInCatalog("A", to: "A [Original Score]")
+        harness.clock.advance(hours: 2)
+        harness.play("Band", "C")
+        let sync = try await harness.radio.run().sync
+
+        #expect(harness.music.playlists()["Radio"] == ["B", "C"])
+        #expect(sync.playlists["Radio"]?.dropped == 1)
+        #expect(try await harness.radio.status().playlistCount == 2)
+    }
+
+    /// An entry Music.app can't find stays tracked until Apple says whether
+    /// it renamed the song.
+    @Test func anEntryIsKeptUntilAppleSaysWhetherItRenamedTheSong() async throws {
+        let harness = try await harnessWithSongs(["A", "B"], playlistLimit: 2)
+        let newSong = harness.music.addToCatalog("Band", "C")
+        harness.music.renameInCatalog("A", to: "A [Original Score]")
+        // Apple looks up only the new song, then no longer has any other.
+        let appleFails = Mutex(true)
+        harness.http.on("GET https://api.music.apple.com/v1/catalog/us/songs?") { request in
+            request.url.query?.contains(newSong.id) == true || !appleFails.withLock({ $0 })
+                ? json(["data": []]) : json([:], status: 503)
+        }
+        harness.clock.advance(hours: 2)
+        harness.play("Band", "C")
+        let failed = try await harness.radio.run().sync
+        #expect(failed.error?.contains("HTTP 503") == true)
+        #expect(harness.music.playlists()["Radio"] == ["A [Original Score]", "B"])
+        #expect(try await harness.radio.status().playlistCount == 2)
+
+        // Without a new title from Apple, an entry Music.app can't find was
+        // removed by hand, as far as Radio can tell, so Radio forgets it.
+        appleFails.withLock { $0 = false }
+        harness.clock.advance(hours: 0.25)
+        _ = try await harness.radio.run()
+        #expect(harness.music.playlists()["Radio"] == ["A [Original Score]", "B", "C"])
         #expect(try await harness.radio.status().playlistCount == 2)
     }
 

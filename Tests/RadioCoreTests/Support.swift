@@ -382,6 +382,17 @@ final class FakeAppleMusic: Sendable {
         }
     }
 
+    /// Renames a catalog song, as Apple renamed "Flower In A Hurricane [from
+    /// GTAVI]" on 2026-11-02. Its library track takes the new title, so
+    /// Music.app finds the song only by that.
+    func renameInCatalog(_ title: String, to newTitle: String) {
+        catalog.withLock { catalog in
+            for index in catalog.indices where catalog[index].name == title {
+                catalog[index].name = newTitle
+            }
+        }
+    }
+
     /// Removes a song from a playlist the way a person would in Music.
     func removeByHand(_ title: String, from name: String) {
         let ids = Set(catalog.withLock { $0 }.filter { $0.name == title }.map(\.id))

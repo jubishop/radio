@@ -695,11 +695,14 @@ final class Store {
         }
     }
 
+    /// Records a catalog song's title, artist, and album, by which Music.app
+    /// finds it, for its matches and any removal waiting for it.
     func setCatalogDetails(_ catalog: CatalogSong) throws {
-        try db.execute(
-            "UPDATE songs SET catalog_name = ?, catalog_artist = ?, catalog_album = ? WHERE catalog_id = ?",
-            [.text(catalog.name), .text(catalog.artistName), .text(catalog.albumName), .text(catalog.id)]
-        )
+        let values: [SQLValue] = [.text(catalog.name), .text(catalog.artistName), .text(catalog.albumName), .text(catalog.id)]
+        try db.transaction {
+            try db.execute("UPDATE songs SET catalog_name = ?, catalog_artist = ?, catalog_album = ? WHERE catalog_id = ?", values)
+            try db.execute("UPDATE playlist_removals SET name = ?, artist = ?, album = ? WHERE catalog_id = ?", values)
+        }
     }
 
     /// Catalog IDs of matched songs saved before schema 2 recorded titles.

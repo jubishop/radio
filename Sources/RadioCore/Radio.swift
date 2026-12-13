@@ -42,6 +42,9 @@ public struct SyncReport: Sendable {
     /// Songs Music.app was asked to comment with their latest play and
     /// stations. A comment someone else wrote stays.
     public var commented = 0
+    /// Songs Music.app couldn't find because Apple changed their title or
+    /// artist since Radio matched them; Radio took Apple's new ones.
+    public var renamed = 0
     /// Why Jev couldn't judge held songs; they wait for the next sync.
     public var jevError: String?
     public var error: String?
@@ -359,8 +362,8 @@ public actor Radio {
         var music = MusicAppSession()
         do {
             try await fillCatalogDetails(client: client)
-            report.replaced = try await replaceRejectedMatches(music: &music)
-            report.removed = try await removeTracksSentBack(music: &music)
+            report.replaced = try await replaceRejectedMatches(client: client, music: &music)
+            report.removed = try await removeTracksSentBack(client: client, music: &music)
             // A song held back before a matching fix may now match one of its
             // candidates.
             for song in try store.songs(status: .unmatched) where song.undoneAt == nil {
@@ -381,7 +384,7 @@ public actor Radio {
             }
             try await judgeHeldSongs(&report)
             report.playlists = try await syncPlaylists(client: client, music: &music)
-            report.commented = try await syncComments(music: &music)
+            report.commented = try await syncComments(client: client, music: &music)
             try store.setMetaDate("auth.rejected_at", nil)
             try store.setMetaDate("auth.alert_sent_at", nil)
             try store.setMeta("sync.last_error", nil)
@@ -393,6 +396,7 @@ public actor Radio {
             try store.setMeta("sync.last_error", String(describing: error))
             report.error = String(describing: error)
         }
+        report.renamed = music.renamed
         try finish(music)
         return report
     }

@@ -5,6 +5,12 @@ import Foundation
 struct MusicAppSession {
     var failure: String?
     var succeeded = false
+    /// Apple's current title, artist, and album of each catalog song
+    /// Music.app couldn't find this sync, so Radio asks Apple about a song
+    /// once a sync; nil for a song Apple no longer has.
+    var current: [String: MusicAppSong?] = [:]
+    /// Songs whose title or artist Apple changed since Radio stored them.
+    var renamed = 0
 }
 
 /// Keeps Radio's playlists in order of each song's latest play on any
@@ -70,7 +76,7 @@ extension Radio {
     /// Removes automatic matches that today's matching rules reject, such as
     /// DJ mixes matched before those were recognized, so they're matched
     /// again. A match stays until every playlist holding it has dropped it.
-    func replaceRejectedMatches(music: inout MusicAppSession) async throws -> Int {
+    func replaceRejectedMatches(client: AppleMusicClient, music: inout MusicAppSession) async throws -> Int {
         guard musicApp != nil else { return 0 }
         var replaced = 0
         for song in try store.songs(status: .matched) where song.matchedBy == "auto" {
@@ -82,7 +88,7 @@ extension Radio {
             var removedEverywhere = true
             for kind in try store.playlistsHolding(catalogID: catalogID) {
                 var playlist = try store.playlist(kind)
-                if try await !removeEntry(catalogID: catalogID, song: entry, playlist: &playlist, music: &music) {
+                if try await !removeEntry(catalogID: catalogID, song: entry, client: client, playlist: &playlist, music: &music) {
                     removedEverywhere = false
                 }
             }
@@ -96,7 +102,7 @@ extension Radio {
 
     /// Removes the tracks of songs the user sent back to review, unless a
     /// song matched since still uses one. Returns how many tracks left.
-    func removeTracksSentBack(music: inout MusicAppSession) async throws -> Int {
+    func removeTracksSentBack(client: AppleMusicClient, music: inout MusicAppSession) async throws -> Int {
         guard musicApp != nil else { return 0 }
         var removed = 0
         for removal in try store.playlistRemovals() {
@@ -108,7 +114,8 @@ extension Radio {
             var removedEverywhere = true
             for kind in holding {
                 var playlist = try store.playlist(kind)
-                if try await !removeEntry(catalogID: removal.catalogID, song: removal.song, playlist: &playlist, music: &music) {
+                if try await !removeEntry(catalogID: removal.catalogID, song: removal.song, client: client,
+                                          playlist: &playlist, music: &music) {
                     removedEverywhere = false
                 }
             }
@@ -164,7 +171,8 @@ extension Radio {
         changes.duplicatesRemoved = await removeDuplicates(from: playlist, music: &music)
         for track in try store.tracksToDrop(from: kind, limit: limit(of: kind)) {
             guard let song = track.song else { continue }
-            guard try await removeEntry(catalogID: track.catalogID, song: song, playlist: &playlist, music: &music) else { break }
+            guard try await removeEntry(catalogID: track.catalogID, song: song, client: client, playlist: &playlist, music: &music)
+            else { break }
             // Without an ID, the playlist is gone, and its entries with it.
             guard playlist.musicID != nil else { break }
             changes.dropped += 1
@@ -174,7 +182,9 @@ extension Radio {
         try await requestLibraryAdds(tracks, client: client)
         for (index, track) in tracks.enumerated() {
             guard let song = track.song else { continue }
-            guard let result = try await perform(.place, song: song, playlist: &playlist, music: &music) else { break }
+            guard let result = try await perform(.place, catalogID: track.catalogID, song: song, client: client,
+                                                 playlist: &playlist, music: &music)
+            else { break }
             switch result {
             case .placed:
                 try store.recordPlaced(track, in: kind, at: now())
@@ -221,7 +231,7 @@ extension Radio {
     /// play and each station's plays, when its plays have changed it, since Music.app's
     /// playlists can't show Radio's details any other way. Returns how many
     /// songs Music.app was asked to comment.
-    func syncComments(music: inout MusicAppSession) async throws -> Int {
+    func syncComments(client: AppleMusicClient, music: inout MusicAppSession) async throws -> Int {
         guard musicApp != nil else { return 0 }
         var commented = 0
         var seen = Set<String>()
@@ -230,7 +240,9 @@ extension Radio {
             entries: for entry in try store.playlistEntries(kind) where seen.insert(entry.catalogID).inserted {
                 guard let song = entry.song, let text = Self.comment(for: entry), text != entry.comment else { continue }
                 let action = MusicAppAction.comment(text, mark: Self.commentMark)
-                guard let result = try await perform(action, song: song, playlist: &playlist, music: &music) else { break }
+                guard let result = try await perform(action, catalogID: entry.catalogID, song: song, client: client,
+                                                     playlist: &playlist, music: &music)
+                else { break }
                 switch result {
                 case .commented:
                     try store.recordComment(text, catalogID: entry.catalogID)
@@ -276,11 +288,15 @@ extension Radio {
     }
 
     /// Removes a song's entry through Music.app. Returns true once the entry
-    /// is gone, including one removed by hand, and false when Music.app
-    /// failed or the entry can't be removed.
-    private func removeEntry(catalogID: String, song: MusicAppSong, playlist: inout Playlist,
+    /// is gone, and false when Music.app failed or the entry can't be
+    /// removed. An entry Music.app can't find by the song's title and artist,
+    /// as Radio stored them or as Apple now gives them, was removed by hand
+    /// as far as Radio can tell, so Radio forgets it. See docs/design.md.
+    private func removeEntry(catalogID: String, song: MusicAppSong, client: AppleMusicClient, playlist: inout Playlist,
                              music: inout MusicAppSession) async throws -> Bool {
-        guard let result = try await perform(.remove, song: song, playlist: &playlist, music: &music) else { return false }
+        guard let result = try await perform(.remove, catalogID: catalogID, song: song, client: client,
+                                             playlist: &playlist, music: &music)
+        else { return false }
         switch result {
         case .removed, .placed, .trackNotFound, .playlistNotFound:
             try store.removePlaylistTrack(from: playlist.kind, catalogID: catalogID)
@@ -288,6 +304,44 @@ extension Radio {
         case .notInLibrary, .commented, .renamed, .ambiguousPlaylist:
             return false
         }
+    }
+
+    /// Runs a song's action through Music.app. When Music.app can't find the
+    /// song by the title and artist Radio stored, and Apple has renamed it
+    /// since, as it renamed "Flower In A Hurricane [from GTAVI]" and its
+    /// library track on 2026-11-02, Radio records Apple's new details and
+    /// tries again with them.
+    private func perform(_ action: MusicAppAction, catalogID: String, song: MusicAppSong, client: AppleMusicClient,
+                         playlist: inout Playlist, music: inout MusicAppSession) async throws -> MusicAppResult? {
+        let result = try await perform(action, song: song, playlist: &playlist, music: &music)
+        switch result {
+        case .notInLibrary, .trackNotFound:
+            guard let renamed = try await appleRenamed(song, catalogID: catalogID, client: client, music: &music) else {
+                return result
+            }
+            return try await perform(action, song: renamed, playlist: &playlist, music: &music)
+        default:
+            return result
+        }
+    }
+
+    /// The song as Apple now gives it, when Music.app would find it by
+    /// another title or artist than `song`'s. Asks Apple once a sync and
+    /// records any change, so Music.app finds the song by Apple's details
+    /// from then on.
+    private func appleRenamed(_ song: MusicAppSong, catalogID: String, client: AppleMusicClient,
+                              music: inout MusicAppSession) async throws -> MusicAppSong? {
+        if !music.current.keys.contains(catalogID) {
+            let catalog = try await client.songs(ids: [catalogID]).first { !$0.name.isEmpty && !$0.artistName.isEmpty }
+            let current = catalog.map { MusicAppSong(name: $0.name, artist: $0.artistName, album: $0.albumName) }
+            music.current[catalogID] = .some(current)
+            if let catalog, let current, current != song {
+                try store.setCatalogDetails(catalog)
+                if current.key != song.key { music.renamed += 1 }
+            }
+        }
+        guard let current = music.current[catalogID] ?? nil, current.key != song.key else { return nil }
+        return current
     }
 
     /// Runs one Music.app action on a playlist, remembering the playlist's

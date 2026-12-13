@@ -102,15 +102,23 @@ decisions, the constraints they rest on, and the questions still open. Feed deta
   the second. That fits a playlist appended to itself 14 times, with Radio's
   edits clearing the copies of the songs it holds, since placing and
   dropping delete every entry of a track. Radio held neither song there:
-  Apple had renamed the first's library track from the catalog's "Flower In
-  A Hurricane [from GTAVI]", so Radio couldn't find its entry to drop it.
-  What copies the entries isn't known; the other three playlists held no
-  copies.
+  Apple had renamed the first's catalog song, and its library track with it,
+  from the "Flower In A Hurricane [from GTAVI]" Radio had stored, so Radio
+  couldn't find its entry to drop it. What copies the entries isn't known;
+  the other three playlists held no copies.
 - **Music.app finds a song only by title and artist.** Two catalog songs with
   the same title and artist, such as "STAY" on an album and on its single,
   are one entry to Music.app's scripting, which compares them ignoring case.
   On 2026-10-25, stations' different spellings of four songs had matched
   such pairs, so "Radio Archive" held 836 songs while Radio counted 840.
+- **Apple renames catalog songs, and their library tracks follow.** On
+  2026-11-02, after Radio commented its 1:32 PM PST play and before its next
+  play at 8:33 PM, "Flower In A Hurricane [from GTAVI]" became "Flower In A
+  Hurricane [From GTAVI: Original Score]", in Apple's catalog and in Music.
+  Radio had stored the old title when it matched the song, so it couldn't
+  find the song through 2026-12-13, though stations played it 510 times
+  since. That day, Apple's public catalog lookup gave another title or
+  artist than Radio had stored for 4 of Radio's 1,758 catalog songs.
 
 ## Decisions
 
@@ -404,8 +412,9 @@ so changes to it made up 85% of Music's footprint 30 hours after a restart:
 The tradeoffs:
 
 - A repeated song moves to the end of the playlist until Radio places it
-  again. Radio places neither of the two repeated on 2026-12-13, and
-  jubishop/radio#15 tracks the one it can't find.
+  again. Radio placed neither of the two repeated on 2026-12-13; it
+  [now finds](#take-apples-new-title-when-musicapp-cant-find-a-song) the
+  one Apple renamed.
 - Radio can't stop whatever copies the entries, only clear the copies at
   its next sync, at a cost of two changes per repeated track.
 
@@ -414,6 +423,40 @@ about 0.5 GB a day, so it reaches 4 GB in about a week rather than 30
 hours. "Radio Archive"'s changes, about 0.3 GB a day at 1,758 entries,
 become the largest share, and grow with the archive (jubishop/radio#14).
 jubishop/radio#13 measures the result a week after the deploy.
+
+### Take Apple's new title when Music.app can't find a song
+
+Adopted 2026-12-13 for jubishop/radio#15, which asks Radio to place, move,
+and drop a song whose library track's title no longer matches what Radio
+stored. Music.app [finds a song only by title and artist](#constraints),
+and [Apple renamed one](#constraints) after Radio matched it, so it stayed
+out of "Radio" and "Radio (Unplayed)", and Radio forgot its entry in
+"Radio" when it fell out, leaving it there:
+
+- **Check:** when Music.app can't find a song to place, move, drop, or
+  comment, Radio asks Apple's API for the song's current title, artist, and
+  album, once a sync for each song. If Apple changed them, Radio records
+  them for every match of that catalog song and asks Music.app again with
+  them. The run log's `Sync:` line counts the renamed songs, such as
+  `updated 1 song Apple renamed`.
+- **Forgetting:** an entry to drop that Music.app can't find by Radio's
+  title and artist or by Apple's current ones was removed by hand as far as
+  Radio can tell, so Radio forgets it, as it did before. Music.app's
+  scripting can find an entry only by title and artist, so keeping it would
+  retry every sync with nothing new to try, and since a playlist's drops
+  stop at an entry Music.app can't remove, it would stop every later drop
+  there. A song removed by hand is placed again on its next play. When
+  Apple's API fails, the sync stops and the entry stays tracked for the
+  next one.
+
+The tradeoffs:
+
+- A song whose library track has another title than Apple's catalog for
+  another reason, such as one renamed by hand in Music, still can't be
+  found. The run log counts it as waiting for the library, and Radio
+  forgets its entry when dropping it.
+- A song waiting for its library track to reach the Mac is a miss too, so
+  it costs one more API request a sync while it waits.
 
 ### Support many stations
 
@@ -1142,8 +1185,9 @@ and approved the deploys of the single "Radio" playlist and "Radio Archive".
   and re-played songs. "Radio (Unplayed)" holds the songs Radio chose for
   it, "Radio (New)" its limit of the newest releases, and "Radio" and the
   archive their limits of most recently played songs.
-  An entry to drop that Music.app can't find was removed by hand, and Radio
-  forgets it.
+  An entry to drop that Music.app can't find, even by
+  [Apple's current title and artist](#take-apples-new-title-when-musicapp-cant-find-a-song),
+  was removed by hand, and Radio forgets it.
 - **Station credit:** a song added to "Radio" is credited to the station
   whose play placed it, which is its latest play at that time. The
   dashboard lists each station's credited songs as "just added".

@@ -102,6 +102,7 @@ func printSync(_ report: SyncReport) {
     if report.replaced > 0 { details.append("replaced \(report.replaced) rejected matches") }
     if report.removed > 0 { details.append("removed \(report.removed) sent back for review") }
     if report.commented > 0 { details.append("commented \(report.commented) song\(report.commented == 1 ? "" : "s")") }
+    if report.renamed > 0 { details.append("updated \(report.renamed) song\(report.renamed == 1 ? "" : "s") Apple renamed") }
     log("Sync: " + ([summary] + details).joined(separator: "; "))
     if let error = report.jevError { log("Jev failed: \(error)") }
     if let error = report.error { log("Sync failed: \(error)") }
