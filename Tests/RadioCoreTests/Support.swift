@@ -255,6 +255,9 @@ final class FakeAppleMusic: Sendable {
         /// Catalog songs the user favorited or marked Suggest Less.
         var favorited: Set<String> = []
         var disliked: Set<String> = []
+        /// Music.app's deletes that removed an entry, by playlist name. Music
+        /// keeps two copies of a playlist's entries for each.
+        var deletes: [String: Int] = [:]
     }
     private let catalog = Mutex<[CatalogSong]>([])
     /// Release dates by catalog song, for songs given one.
@@ -346,6 +349,9 @@ final class FakeAppleMusic: Sendable {
                        uniquingKeysWith: { first, _ in first })
         }
     }
+
+    /// How many times Music.app deleted entries from each playlist, by name.
+    var deletes: [String: Int] { state.withLock { $0.deletes } }
 
     /// Playlists by name, counting duplicates that `playlists()` would merge.
     func playlistNames() -> [String] {
@@ -498,12 +504,27 @@ final class FakeAppleMusic: Sendable {
         }
     }
 
+    /// Catalog songs Music.app would take for `song`, by title and artist.
+    private func matching(_ song: MusicAppSong) -> [CatalogSong] {
+        catalog.withLock { $0 }.filter {
+            $0.name.lowercased() == song.name.lowercased() && $0.artistName.lowercased() == song.artist.lowercased()
+        }
+    }
+
+    /// The playlist's entry for `song`, and the library track placing it
+    /// would add: the entry's, or else one from its album, or else any.
+    private static func find(_ matching: [CatalogSong], album: String, in playlist: Playlist,
+                             library: Set<String>) -> (entry: String?, track: String?) {
+        let ids = Set(matching.map(\.id))
+        let entry = playlist.songIDs.first(where: ids.contains)
+        let tracks = matching.filter { library.contains($0.id) }
+        return (entry, entry ?? (tracks.first { $0.albumName == album } ?? tracks.first)?.id)
+    }
+
     /// Music.app working on its copy: its own persistent IDs, and entries and
     /// library tracks found by the catalog song's title and artist.
     func musicAppPerform(_ action: MusicAppAction, playlist target: MusicAppPlaylist, song: MusicAppSong) -> MusicAppResult {
-        let matching = catalog.withLock { $0 }.filter {
-            $0.name.lowercased() == song.name.lowercased() && $0.artistName.lowercased() == song.artist.lowercased()
-        }
+        let matching = matching(song)
         return change { state in
             var found = state.mac.playlists.filter { id, _ in target.id == "M-\(id)" }
             if found.isEmpty { found = state.mac.playlists.filter { $0.value.name == target.name } }
@@ -520,16 +541,15 @@ final class FakeAppleMusic: Sendable {
                 state.edited.insert(id)
             }
             let musicID = "M-\(id)"
-            let ids = Set(matching.map(\.id))
-            let entry = state.mac.playlists[id]!.songIDs.first(where: ids.contains)
-            let library = matching.filter { state.mac.songIDs.contains($0.id) }
-            let track = entry ?? (library.first { $0.albumName == song.album } ?? library.first)?.id
+            let (entry, track) = Self.find(matching, album: song.album, in: state.mac.playlists[id]!, library: state.mac.songIDs)
             switch action {
             case .remove:
                 guard let entry else { return .trackNotFound(playlistID: musicID) }
                 state.mac.playlists[id]!.songIDs.removeAll { $0 == entry }
+                state.deletes[target.name, default: 0] += 1
             case .place:
                 guard let track, state.mac.songIDs.contains(track) else { return .notInLibrary(playlistID: musicID) }
+                if state.mac.playlists[id]!.songIDs.contains(track) { state.deletes[target.name, default: 0] += 1 }
                 state.mac.playlists[id]!.songIDs.removeAll { $0 == track }
                 state.mac.playlists[id]!.songIDs.append(track)
             case .comment(let text, let mark):
@@ -562,8 +582,52 @@ final class FakeAppleMusic: Sendable {
             let before = entries.count
             state.mac.playlists[id]!.songIDs.removeAll(where: repeated.contains)
             state.mac.playlists[id]!.songIDs += repeated.filter(state.mac.songIDs.contains)
+            state.deletes[state.mac.playlists[id]!.name, default: 0] += repeated.count
             state.edited.insert(id)
             return before - state.mac.playlists[id]!.songIDs.count
+        }
+    }
+
+    /// Music.app updating a playlist at once, as `ScriptedMusicApp.update`
+    /// does: one delete of every entry of the songs to drop and of those to
+    /// place, then each track to place added at the last place it's asked
+    /// for. Placing stops at the first song it can't find.
+    func musicAppUpdate(_ target: String, dropping drops: [MusicAppSong], placing places: [MusicAppSong]) -> [MusicAppOutcome]? {
+        let drops = drops.map(matching)
+        let places = places.map { (matching: matching($0), album: $0.album) }
+        return change { state in
+            guard let id = state.mac.playlists.keys.first(where: { "M-\($0)" == target }) else { return nil }
+            let playlist = state.mac.playlists[id]!
+            var outcomes: [MusicAppOutcome] = []
+            var doomed = Set<String>()
+            var additions: [String] = []
+            for matching in drops {
+                let (entry, _) = Self.find(matching, album: "", in: playlist, library: state.mac.songIDs)
+                if let entry { doomed.insert(entry) }
+                outcomes.append(entry == nil ? .notFound : .dropped)
+            }
+            for place in places {
+                guard !outcomes.contains(.notFound) else {
+                    outcomes.append(.skipped)
+                    continue
+                }
+                let (entry, track) = Self.find(place.matching, album: place.album, in: playlist, library: state.mac.songIDs)
+                guard let track, state.mac.songIDs.contains(track) else {
+                    outcomes.append(.notFound)
+                    continue
+                }
+                if entry != nil { doomed.insert(track) }
+                additions.append(track)
+                outcomes.append(.placed)
+            }
+            let count = playlist.songIDs.count
+            state.mac.playlists[id]!.songIDs.removeAll(where: doomed.contains)
+            if state.mac.playlists[id]!.songIDs.count < count { state.deletes[playlist.name, default: 0] += 1 }
+            for (index, track) in additions.enumerated() where !additions[(index + 1)...].contains(track) {
+                state.mac.playlists[id]!.songIDs.append(track)
+            }
+            state.edited.insert(id)
+            return outcomes
         }
     }
 
@@ -620,6 +684,14 @@ final class FakeMusicApp: MusicApp {
     func listens() async throws -> [TrackListens] {
         if let failure = state.withLock({ $0.failure }) { throw RadioError(failure) }
         return music.musicAppListens()
+    }
+
+    func update(playlist id: String, dropping drops: [MusicAppSong], placing places: [MusicAppSong]) async throws
+        -> [MusicAppOutcome]? {
+        if let failure = state.withLock({ state -> String? in state.calls += 1; return state.failure }) {
+            throw RadioError(failure)
+        }
+        return music.musicAppUpdate(id, dropping: drops, placing: places)
     }
 
     /// Counted in `calls` only when it removes an entry.

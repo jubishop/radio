@@ -216,9 +216,9 @@ import Testing
 
     /// Something outside Radio copied every entry of "Radio" again and
     /// again until, on 2026-12-13, Music.app held one song there 16,384
-    /// times. Music.app keeps a copy of a playlist's entries each time it
-    /// changes the playlist, so each of Radio's edits to it held on to
-    /// another 912 KB.
+    /// times. Music.app keeps two copies of a playlist's entries each time
+    /// it deletes any, so each of Radio's deletes there held on to another
+    /// 1.8 MB.
     @Test func aPlaylistWhoseEntriesWereCopiedKeepsOneEntryPerSong() async throws {
         let harness = try await harnessWithSongs(["A", "B", "C"])
         harness.music.doublePlaylist("Radio")
@@ -246,6 +246,77 @@ import Testing
 
         #expect(harness.music.playlists()["Radio"] == ["A", "B", "X"])
         #expect(sync.playlists["Radio"]?.duplicatesRemoved == 1)
+    }
+
+    // MARK: Deletes
+
+    /// Music.app keeps two copies of a playlist's entries each time it
+    /// deletes any of them, however many, and none when it adds one, as a
+    /// scratch playlist showed on 2026-12-13 (jubishop/radio#14). Each
+    /// replayed song in "Radio Archive" cost two, 112 KB each at 1,758
+    /// songs, so a sync deletes a playlist's moved and dropped entries at
+    /// once, after placing its songs in play order.
+    @Test func aSyncDeletesAPlaylistsMovedAndDroppedEntriesAtOnce() async throws {
+        let harness = try await harnessWithSongs(["A", "B", "C", "D", "E"], playlistLimit: 3, archiveLimit: 5)
+        harness.music.addToCatalog("Band", "F")
+        harness.music.addToCatalog("Band", "G")
+        harness.clock.advance(hours: 1)
+        harness.play("Band", "B", minutesAgo: 4)
+        harness.play("Band", "F", minutesAgo: 3)
+        harness.play("Band", "A", minutesAgo: 2)
+        harness.play("Band", "G", minutesAgo: 1)
+        let before = harness.music.deletes
+
+        let sync = try await harness.radio.run().sync
+
+        #expect(harness.music.playlists()["Radio Archive"] == ["E", "B", "F", "A", "G"])
+        #expect(harness.music.playlists()["Radio"] == ["F", "A", "G"])
+        let archive = sync.playlists["Radio Archive"]
+        #expect([archive?.added, archive?.moved, archive?.dropped] == [2, 2, 2])
+        #expect(sync.playlists["Radio"]?.dropped == 3)
+        let deletes = harness.music.deletes
+        #expect(deletes["Radio Archive", default: 0] - before["Radio Archive", default: 0] == 1)
+        #expect(deletes["Radio", default: 0] - before["Radio", default: 0] == 1)
+        let status = try await harness.radio.status()
+        #expect((status.playlistCount, status.archiveCount) == (3, 5))
+    }
+
+    /// A replay that more recent plays leave out of a playlist is dropped,
+    /// not placed again.
+    @Test func aReplayPastThePlaylistsLimitIsDroppedNotPlaced() async throws {
+        let harness = try await harnessWithSongs(["A", "B"], playlistLimit: 2)
+        harness.music.addToCatalog("Band", "C")
+        harness.music.addToCatalog("Band", "D")
+        harness.clock.advance(hours: 1)
+        harness.play("Band", "A", minutesAgo: 3)
+        harness.play("Band", "C", minutesAgo: 2)
+        harness.play("Band", "D", minutesAgo: 1)
+
+        let sync = try await harness.radio.run().sync
+
+        #expect(harness.music.playlists()["Radio"] == ["C", "D"])
+        #expect(harness.music.playlists()["Radio Archive"] == ["B", "A", "C", "D"])
+        let radio = sync.playlists["Radio"]
+        #expect([radio?.added, radio?.moved, radio?.dropped] == [2, 0, 2])
+    }
+
+    /// A song Music.app can't find by the title Radio stored is placed on
+    /// its own, once Apple gives its new title, between the songs played
+    /// before and after it.
+    @Test func aSongMusicCantFindIsPlacedInPlayOrder() async throws {
+        let harness = try await harnessWithSongs(["A", "B", "C", "D"])
+        harness.music.renameInCatalog("B", to: "B [Remastered]")
+        harness.clock.advance(hours: 1)
+        harness.play("Band", "A", minutesAgo: 3)
+        harness.play("Band", "B", minutesAgo: 2)
+        harness.play("Band", "C", minutesAgo: 1)
+
+        let sync = try await harness.radio.run().sync
+
+        #expect(harness.music.playlists()["Radio"] == ["D", "A", "B [Remastered]", "C"])
+        #expect(harness.music.playlists()["Radio Archive"] == ["D", "A", "B [Remastered]", "C"])
+        #expect(sync.playlists["Radio"]?.moved == 3)
+        #expect(sync.renamed == 1)
     }
 
     // MARK: Commands
@@ -518,5 +589,60 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: removed.path))
         try tracks("Music got confused")
         await #expect(throws: RadioError.self) { try await music.removeDuplicates(inPlaylist: "F4CE42B85D1F6855") }
+    }
+
+    /// Each call sends the playlist's ID, how many of its songs to drop, and
+    /// each song's title, artist, and album, and names each of its tracks in
+    /// the one delete.
+    @Test func anUpdateAsksAboutAtMostAHundredSongsAtATime() async throws {
+        let directory = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let osascript = try standIn("osascript", in: directory, """
+            n=$(( $(cat "$here/calls" 2>/dev/null || echo 0) + 1 ))
+            echo "$n" > "$here/calls"
+            printf '%s' "$2" > "$here/script$n"
+            shift 2
+            printf '%s\\n' "$@" > "$here/arguments$n"
+            cat "$here/reply$n"
+            """)
+        let music = ScriptedMusicApp(timeout: 10, osascript: osascript)
+        func file(_ name: String) throws -> String {
+            try String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)
+        }
+        func reply(_ replies: String...) throws {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent("calls"))
+            for (index, text) in replies.enumerated() {
+                try text.write(to: directory.appendingPathComponent("reply\(index + 1)"), atomically: true, encoding: .utf8)
+            }
+        }
+        let drops = (1...2).map { MusicAppSong(name: "Old \($0)", artist: "Band", album: "Album") }
+        let places = (1...150).map { MusicAppSong(name: "New \($0)", artist: "Band", album: "Album") }
+        let words = { (word: String, count: Int) in Array(repeating: word, count: count).joined(separator: " ") }
+
+        try reply("dropped dropped " + words("placed", 98), words("placed", 52))
+        let outcomes = try await music.update(playlist: "F4CE42B85D1F6855", dropping: drops, placing: places)
+        #expect(outcomes == [.dropped, .dropped] + Array(repeating: .placed, count: 150))
+        #expect(try file("calls") == "2\n")
+        let first = try file("arguments1").split(separator: "\n")
+        #expect(first.prefix(8) == ["F4CE42B85D1F6855", "2", "Old 1", "Band", "Album", "Old 2", "Band", "Album"])
+        #expect(first.count == 2 + 3 * 100)
+        #expect(try file("arguments2").split(separator: "\n").prefix(3) == ["F4CE42B85D1F6855", "0", "New 99"])
+        #expect(try file("script1").contains("database ID is (item 100 of doomed))"))
+        #expect(try file("script2").contains("database ID is (item 52 of doomed))"))
+
+        // Music.app couldn't find a song to drop, so the update stops there.
+        try reply("dropped not-found " + words("skipped", 98), words("placed", 52))
+        let stopped = try await music.update(playlist: "F4CE42B85D1F6855", dropping: drops, placing: places)
+        #expect(stopped == [.dropped, .notFound] + Array(repeating: .skipped, count: 150))
+        #expect(try file("calls") == "1\n")
+
+        try reply("no-playlist")
+        #expect(try await music.update(playlist: "F4CE42B85D1F6855", dropping: drops, placing: places) == nil)
+        for confused in ["dropped dropped", "dropped dropped " + words("moved", 98)] {
+            try reply(confused)
+            await #expect(throws: RadioError.self) {
+                try await music.update(playlist: "F4CE42B85D1F6855", dropping: drops, placing: places)
+            }
+        }
     }
 }

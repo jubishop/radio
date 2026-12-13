@@ -77,16 +77,21 @@ decisions, the constraints they rest on, and the questions still open. Feed deta
   Between Radio's restarts from 2026-12-07 to 2026-12-13, while Music was
   stopped or paused, it grew 2.7 to 3.0 GB a day. The next item explains
   most of it.
-- **Music.app keeps a copy of a playlist's entries each time it changes the
-  playlist.** Each copy takes about 56 bytes an entry, and Music keeps it
-  until it quits. Adding a song is one change, dropping one is one, and
-  moving one is two, since Radio deletes its entry and adds it back. On
-  2026-12-13, 30 hours after a restart, `heap` found 3,834 blocks of 912 KB
-  in Music, 3.4 GB of its 4.0 GB footprint, about one for each change to
-  "Radio", which held 16,515 entries, as a later item describes. It found
-  3,840 blocks of 96 to 112 KB, about one for each change to "Radio
-  Archive", with 1,758. A run that day made 22 changes to each of the two
-  and added exactly 22 blocks of 912 KB and 22 of 112 KB. Charging each
+- **Music.app keeps two copies of a playlist's entries each time it deletes
+  any of them.** Each copy takes about 56 bytes an entry, and Music keeps it
+  until it quits. One delete keeps two however many entries it removes, and
+  adding a track keeps none, as a
+  [scratch playlist showed](#delete-a-playlists-entries-at-once) later on
+  2026-12-13. Until then, Radio deleted each song it dropped or moved on its
+  own, so while it added as many songs as it dropped, its copies came to one
+  for each song added or dropped and two for each moved, counted below as
+  changes. On 2026-12-13, 30 hours after a restart, `heap` found 3,834
+  blocks of 912 KB in Music, 3.4 GB of its 4.0 GB footprint, about one for
+  each change to "Radio", which held 16,515 entries, as a later item
+  describes. It found 3,840 blocks of 96 to 112 KB, about one for each
+  change to "Radio Archive", with 1,758. A run that day made 22 changes to
+  each of the two and added exactly 22 blocks of 912 KB and 22 of 112 KB.
+  Charging each
   run's changes at those sizes predicts the growth until the next run,
   31.6 MB against 32.8 MB on average over 116 runs from 2026-12-07 on, and
   a line fitted to those runs leaves about 4 MB a run, 0.35 GB a day, that
@@ -392,8 +397,8 @@ The tradeoffs:
 
 Adopted 2026-12-13 for jubishop/radio#10, whose decisions call for changing
 the scripting behind a meaningful share of Music's growth. Music.app
-[keeps a copy of a playlist's entries](#constraints) each time it changes
-the playlist, and copies of two songs had swollen "Radio" to 16,515 entries,
+[keeps copies of a playlist's entries](#constraints) each time it deletes
+any of them, and copies of two songs had swollen "Radio" to 16,515 entries,
 so changes to it made up 85% of Music's footprint 30 hours after a restart:
 
 - **Check:** before a sync edits a playlist, Music.app lists the database
@@ -421,8 +426,9 @@ The tradeoffs:
 Removing the copies is expected to cut Music's growth from about 2.8 GB to
 about 0.5 GB a day, so it reaches 4 GB in about a week rather than 30
 hours. "Radio Archive"'s changes, about 0.3 GB a day at 1,758 entries,
-become the largest share, and grow with the archive (jubishop/radio#14).
-jubishop/radio#13 measures the result a week after the deploy.
+become the largest share, and grow with the archive, until
+[deleting a playlist's entries at once](#delete-a-playlists-entries-at-once)
+cuts them. jubishop/radio#13 measures the result a week after the deploy.
 
 ### Take Apple's new title when Music.app can't find a song
 
@@ -457,6 +463,69 @@ The tradeoffs:
   forgets its entry when dropping it.
 - A song waiting for its library track to reach the Mac is a miss too, so
   it costs one more API request a sync while it waits.
+
+### Delete a playlist's entries at once
+
+Adopted 2026-12-13 for jubishop/radio#14, whose first step was fewer Apple
+Events per playlist. Music.app [keeps two copies](#constraints) of a
+playlist's entries each time it deletes any, so each song "Radio Archive"
+moved to its end kept two, 112 KB each at 1,758 songs. That came to about
+31 copies a run and 0.3 GB a day, growing with the archive to about 1.6 GB
+a day at 10,000 songs:
+
+- **Update:** each sync, one script drops a playlist's songs and places its
+  new and re-played ones: it finds each song as placing or dropping it alone
+  would, deletes every entry of all their tracks in one delete, then adds
+  the tracks to place at the end in play order. A playlist then keeps two
+  copies a sync rather than two for each song it drops or moves.
+- **Songs it can't find:** the update stops at the first song Music.app
+  can't find by the title and artist Radio stored, leaving the later ones as
+  they were. Radio handles that song alone, as before: it asks Apple for a
+  new title, and a song whose library track hasn't reached the Mac holds
+  back the songs played after it. The next update takes the rest. A song to
+  drop that Music.app can't find stops the placing too, so drops still
+  finish first.
+- **Size:** one update names at most 100 songs, so its delete names at
+  most 100 tracks.
+
+A scratch playlist of about 4,400 entries in the live library, which the
+user allowed for this, showed the rule above. Its copies took about 240 KB,
+a size none of Radio's playlists has, and `heap` counted blocks of that size
+before and after each step while Radio's sync lock held its syncs back:
+
+- Thirty adds, each its own Apple Event, kept no copy, and neither did a
+  delete that matched no entry.
+- One delete kept two copies, whether it removed 1, 15, 30, 100, or 200
+  entries, chosen by position, by track, or by entry. Deleting 200 took
+  0.36 seconds.
+- Ten moves the old way, each a delete and an add, kept 20.
+- The update script dropped 5 songs and placed 15, 10 moves among 5 adds, in
+  1.5 seconds. It kept two copies and left the 15 at the end in play order,
+  once each.
+
+The rejected alternatives:
+
+- One `duplicate` for all the songs to place, as the issue first proposed:
+  Music.app's scripting refuses a list of tracks, and one `duplicate` of the
+  tracks a condition matches adds them in library order, not play order.
+  Adds keep no copies anyway.
+- Adding each song first and then deleting its earlier entries by their
+  entry IDs, which needs no update script: within 30 seconds of an edit,
+  Music.app swapped the IDs of a track's two entries, probably as it synced
+  the playlist with iCloud, so the delete took the new entry and undid the
+  move.
+- Moving a re-played song to the end of "Radio Archive" at most once a day,
+  the user's choice if fewer Apple Events didn't cut the copies: it cuts
+  about 72% where this cuts about 94%, and leaves the archive in play order
+  only to within a day.
+
+The tradeoffs:
+
+- A song Music.app can't find splits that sync's update in two, and a song
+  Apple renamed that Music.app then moves or drops alone costs a delete of
+  its own.
+- Taking songs out for review and dropping rejected matches still delete one
+  song at a time, since they're rare.
 
 ### Support many stations
 

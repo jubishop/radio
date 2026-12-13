@@ -93,6 +93,24 @@ public enum MusicAppResult: Equatable, Sendable {
     case ambiguousPlaylist
 }
 
+/// What became of each song when Music.app updated a playlist at once.
+public enum MusicAppOutcome: String, Equatable, Sendable {
+    /// The song's entries were deleted.
+    case dropped
+    /// The song's library track was added at the end, after any entries it
+    /// had were deleted.
+    case placed
+    /// The song's entries were deleted, but its library track couldn't be
+    /// added back.
+    case removed
+    /// Music.app found no entry of a song to drop, or no library track for
+    /// one to place, by its title and artist.
+    case notFound = "not-found"
+    /// Left as it was: a song to place, after a song wasn't found, or any
+    /// song past the update's first reply with one.
+    case skipped
+}
+
 /// What Music.app's player is doing, as its scripting names it.
 public enum MusicPlayerState: String, Sendable {
     case stopped, playing, paused
@@ -122,6 +140,16 @@ public protocol MusicApp: Sendable {
     /// Leaves one entry for each track the playlist with this persistent ID
     /// holds more than once, and returns how many entries it removed.
     func removeDuplicates(inPlaylist id: String) async throws -> Int
+    /// Drops songs from the playlist with this persistent ID and places
+    /// others at its end in order, as `remove` and `place` would, deleting
+    /// all their entries in one delete before adding any track: Music.app
+    /// keeps two copies of a playlist's entries each time it deletes any of
+    /// them, however many, and none when it adds one. Placing stops at the
+    /// first song Music.app can't find, leaving the rest, so the caller can
+    /// handle that song first. Returns an outcome for each song, drops
+    /// first, or nil when the playlist is missing. See docs/design.md.
+    func update(playlist id: String, dropping drops: [MusicAppSong], placing places: [MusicAppSong]) async throws
+        -> [MusicAppOutcome]?
     /// Whether Music.app has changed the library from an out-of-date copy
     /// of it since `date`. Music.app stops taking in the library's changes
     /// while an alert waits for it to be opened, so it can't find songs the
@@ -216,6 +244,34 @@ public struct ScriptedMusicApp: MusicApp {
     /// At most this many tracks lose their extra entries in one call, so
     /// one stays well within the timeout; a sync finishes the rest.
     static let repeatedTracksPerCall = 100
+
+    public func update(playlist id: String, dropping drops: [MusicAppSong], placing places: [MusicAppSong]) async throws
+        -> [MusicAppOutcome]? {
+        let songs = drops.map { (drop: true, song: $0) } + places.map { (drop: false, song: $0) }
+        var outcomes: [MusicAppOutcome] = []
+        for start in stride(from: 0, to: songs.count, by: Self.songsPerUpdate) {
+            let batch = songs[start..<min(start + Self.songsPerUpdate, songs.count)]
+            let output = try await runOSAScript(
+                Self.updateScript(count: batch.count),
+                arguments: [id, String(batch.count { $0.drop })] + batch.flatMap { [$0.song.name, $0.song.artist, $0.song.album] }
+            )
+            if output == "no-playlist" { return nil }
+            let replies = output.split(separator: " ").map { MusicAppOutcome(rawValue: String($0)) }
+            guard replies.count == batch.count, replies.allSatisfy({ $0 != nil }) else {
+                throw RadioError("Unexpected reply from Music: \(output.prefix(200))")
+            }
+            outcomes += replies.map { $0! }
+            if replies.contains(.notFound) {
+                return outcomes + Array(repeating: .skipped, count: songs.count - outcomes.count)
+            }
+        }
+        return outcomes
+    }
+
+    /// One update names at most this many songs, so its delete names at most
+    /// this many tracks. Deleting 200 entries of a 4,170-entry playlist
+    /// took 0.36 seconds on 2026-12-13.
+    static let songsPerUpdate = 100
 
     /// The database IDs the track IDs script lists more than once, in the
     /// order they first appear: empty when none repeats or the playlist is
@@ -608,6 +664,98 @@ public struct ScriptedMusicApp: MusicApp {
             end tell
         end run
         """
+
+    /// Finds the songs to drop and place, after the playlist's ID and the
+    /// number of drops, as `script` does for one, then deletes every entry
+    /// of their tracks in one delete and adds the tracks to place in order,
+    /// once each, at the last place a track is asked for. Placing stops at
+    /// the first song it can't find, to drop or to place. Music.app's
+    /// scripting can't delete a list of entries or match a list of IDs, so
+    /// the delete names each of `count` tracks, padded with 0, which no track
+    /// has; only the count is in the source.
+    static func updateScript(count: Int) -> String {
+        let condition = (1...max(count, 1)).map { "database ID is (item \($0) of doomed)" }.joined(separator: " or ")
+        return """
+            on run argv
+                set playlistID to item 1 of argv
+                set dropCount to (item 2 of argv) as integer
+                set songCount to ((count of argv) - 2) div 3
+                tell application "Music"
+                    set found to (every user playlist whose persistent ID is playlistID)
+                    if (count of found) is not 1 then return "no-playlist"
+                    set target to item 1 of found
+                    set outcomes to {}
+                    set doomed to {}
+                    set additions to {}
+                    set additionIDs to {}
+                    set additionIndexes to {}
+                    set halted to false
+                    repeat with i from 1 to songCount
+                        set songName to item (3 * i) of argv
+                        set songArtist to item (3 * i + 1) of argv
+                        set songAlbum to item (3 * i + 2) of argv
+                        if halted and i > dropCount then
+                            set end of outcomes to "skipped"
+                        else
+                            set entries to (every track of target whose name is songName and artist is songArtist)
+                            if i ≤ dropCount then
+                                if (count of entries) is 0 then
+                                    set end of outcomes to "not-found"
+                                    set halted to true
+                                else
+                                    set end of doomed to database ID of item 1 of entries
+                                    set end of outcomes to "dropped"
+                                end if
+                            else
+                                if (count of entries) > 0 then
+                                    set entryID to database ID of item 1 of entries
+                                    set libraryTracks to (every track of library playlist 1 whose database ID is entryID)
+                                else
+                                    set libraryTracks to (every track of library playlist 1 whose name is songName and artist is songArtist and album is songAlbum)
+                                    if (count of libraryTracks) is 0 then
+                                        set libraryTracks to (every track of library playlist 1 whose name is songName and artist is songArtist)
+                                    end if
+                                end if
+                                if (count of libraryTracks) is 0 then
+                                    set end of outcomes to "not-found"
+                                    set halted to true
+                                else
+                                    set libraryTrack to item 1 of libraryTracks
+                                    set songID to database ID of libraryTrack
+                                    if (count of entries) > 0 then set end of doomed to songID
+                                    set end of additions to libraryTrack
+                                    set end of additionIDs to songID
+                                    set end of additionIndexes to i
+                                    set end of outcomes to "placed"
+                                end if
+                            end if
+                        end if
+                    end repeat
+                    if (count of doomed) > 0 then
+                        repeat while (count of doomed) < songCount
+                            set end of doomed to 0
+                        end repeat
+                        delete (every track of target whose \(condition))
+                    end if
+                    repeat with k from 1 to count of additions
+                        set placedLater to false
+                        if k < (count of additionIDs) then
+                            set placedLater to (items (k + 1) thru -1 of additionIDs) contains (item k of additionIDs)
+                        end if
+                        if not placedLater then
+                            try
+                                duplicate (item k of additions) to target
+                            on error
+                                set item (item k of additionIndexes) of outcomes to "removed"
+                            end try
+                        end if
+                    end repeat
+                end tell
+                set AppleScript's text item delimiters to " "
+                return outcomes as text
+            end run
+            """
+    }
 
     /// Asks for each property of every library track at once, about a
     /// second for 4,278 tracks on 2026-10-20, then joins them track by

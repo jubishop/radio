@@ -160,54 +160,140 @@ extension Radio {
     }
 
     /// Leaves one entry per track, drops songs that more recent ones have
-    /// pushed out, then places new and re-played songs at the end in play
-    /// order, so the playlist ends with the most recent play. A song whose
-    /// library track hasn't reached Music.app holds back the songs played
-    /// after it, for up to the sync delay.
+    /// pushed out, and places new and re-played songs at the end in play
+    /// order, so the playlist ends with the most recent play. Music.app does
+    /// them with one delete (see `MusicApp.update`). A song it can't find by
+    /// the title and artist Radio stored goes on its own, as Apple may have
+    /// renamed it, and so does the first song of a playlist Music.app has to
+    /// make. A song whose library track hasn't reached Music.app holds back
+    /// the songs played after it, for up to the sync delay.
     private func syncPlaylist(_ kind: Playlist.Kind, client: AppleMusicClient,
                               music: inout MusicAppSession) async throws -> PlaylistChanges {
         var playlist = try store.playlist(kind)
         var changes = PlaylistChanges()
         changes.duplicatesRemoved = await removeDuplicates(from: playlist, music: &music)
-        for track in try store.tracksToDrop(from: kind, limit: limit(of: kind)) {
-            guard let song = track.song else { continue }
-            guard try await removeEntry(catalogID: track.catalogID, song: song, client: client, playlist: &playlist, music: &music)
-            else { break }
-            // Without an ID, the playlist is gone, and its entries with it.
-            guard playlist.musicID != nil else { break }
-            changes.dropped += 1
-        }
-
-        let tracks = try store.tracksToPlace(in: kind, limit: limit(of: kind))
+        var drops = try store.tracksToDrop(from: kind, limit: limit(of: kind)).filter { $0.song != nil }
+        // A replay that more recent plays leave out of the playlist is
+        // dropped, not placed.
+        let dropping = Set(drops.map(\.catalogID))
+        var tracks = try store.tracksToPlace(in: kind, limit: limit(of: kind)).filter { !dropping.contains($0.catalogID) }
         try await requestLibraryAdds(tracks, client: client)
-        for (index, track) in tracks.enumerated() {
-            guard let song = track.song else { continue }
-            guard let result = try await perform(.place, catalogID: track.catalogID, song: song, client: client,
-                                                 playlist: &playlist, music: &music)
-            else { break }
-            switch result {
-            case .placed:
-                try store.recordPlaced(track, in: kind, at: now())
-                if track.inPlaylist { changes.moved += 1 } else { changes.added += 1 }
-            case .removed:
-                // Music.app removed the entry but couldn't add it back; the
-                // next sync adds the song again.
-                try store.removePlaylistTrack(from: kind, catalogID: track.catalogID)
-            case .notInLibrary:
-                let requestedAt = track.libraryRequestedAt ?? now()
-                if now().timeIntervalSince(requestedAt) < Self.librarySyncDelay {
-                    changes.waiting += tracks.count - index
-                    return changes
+        tracks = tracks.filter { $0.song != nil }
+
+        while !drops.isEmpty || !tracks.isEmpty {
+            if playlist.musicID != nil {
+                guard let outcomes = try await update(&playlist, dropping: drops, placing: tracks, music: &music) else {
+                    guard music.failure == nil else { return changes }
+                    // The playlist is gone, and its entries with it, so every
+                    // song is new to the one placing makes.
+                    drops = []
+                    tracks = try store.tracksToPlace(in: kind, limit: limit(of: kind)).filter { $0.song != nil }
+                    continue
                 }
-                changes.waiting += 1
-                // An entry whose track will apparently never reach the
-                // library stays where it is.
-                if track.inPlaylist { try store.setPosition(in: kind, catalogID: track.catalogID, playedAt: track.latestPlay) }
-            case .trackNotFound, .commented, .renamed, .playlistNotFound, .ambiguousPlaylist:
-                return changes
+                let placed = Array(outcomes.dropFirst(drops.count))
+                var unfound: [TrackToDrop] = []
+                var left: [TrackToDrop] = []
+                for (track, outcome) in zip(drops, outcomes) {
+                    switch outcome {
+                    case .dropped:
+                        try store.removePlaylistTrack(from: kind, catalogID: track.catalogID)
+                        changes.dropped += 1
+                    case .notFound: unfound.append(track)
+                    case .placed, .removed, .skipped: left.append(track)
+                    }
+                }
+                drops = left
+                let done = placed.firstIndex { $0 != .placed && $0 != .removed } ?? placed.count
+                for (track, outcome) in zip(tracks, placed.prefix(done)) {
+                    if outcome == .placed {
+                        try store.recordPlaced(track, in: kind, at: now())
+                        if track.inPlaylist { changes.moved += 1 } else { changes.added += 1 }
+                    } else {
+                        // Music.app removed the entry but couldn't add it
+                        // back; the next sync adds the song again.
+                        try store.removePlaylistTrack(from: kind, catalogID: track.catalogID)
+                    }
+                }
+                tracks.removeFirst(done)
+                for track in unfound {
+                    guard try await removeEntry(catalogID: track.catalogID, song: track.song!, client: client,
+                                                playlist: &playlist, music: &music)
+                    else { return changes }
+                    // Without an ID, the playlist is gone, and its entries with it.
+                    guard playlist.musicID != nil else {
+                        drops = []
+                        tracks = try store.tracksToPlace(in: kind, limit: limit(of: kind)).filter { $0.song != nil }
+                        break
+                    }
+                    changes.dropped += 1
+                }
+                // Songs left as they were go in the next update, unless
+                // Music.app couldn't find the first of them.
+                guard playlist.musicID != nil, done < placed.count, placed[done] == .notFound else { continue }
             }
+            drops = []
+            guard !tracks.isEmpty else { break }
+            guard try await placeAlone(tracks.removeFirst(), waitingAfter: tracks.count, kind, client: client,
+                                       playlist: &playlist, changes: &changes, music: &music)
+            else { return changes }
         }
         return changes
+    }
+
+    /// Places one song through Music.app, which makes the playlist if it's
+    /// missing and asks Apple for the song's new title if Music.app can't
+    /// find it. Returns false when the songs after it have to wait.
+    private func placeAlone(_ track: TrackToPlace, waitingAfter later: Int, _ kind: Playlist.Kind,
+                            client: AppleMusicClient, playlist: inout Playlist, changes: inout PlaylistChanges,
+                            music: inout MusicAppSession) async throws -> Bool {
+        guard let result = try await perform(.place, catalogID: track.catalogID, song: track.song!, client: client,
+                                             playlist: &playlist, music: &music)
+        else { return false }
+        switch result {
+        case .placed:
+            try store.recordPlaced(track, in: kind, at: now())
+            if track.inPlaylist { changes.moved += 1 } else { changes.added += 1 }
+        case .removed:
+            // Music.app removed the entry but couldn't add it back; the next
+            // sync adds the song again.
+            try store.removePlaylistTrack(from: kind, catalogID: track.catalogID)
+        case .notInLibrary:
+            let requestedAt = track.libraryRequestedAt ?? now()
+            if now().timeIntervalSince(requestedAt) < Self.librarySyncDelay {
+                changes.waiting += 1 + later
+                return false
+            }
+            changes.waiting += 1
+            // An entry whose track will apparently never reach the library
+            // stays where it is.
+            if track.inPlaylist { try store.setPosition(in: kind, catalogID: track.catalogID, playedAt: track.latestPlay) }
+        case .trackNotFound, .commented, .renamed, .playlistNotFound, .ambiguousPlaylist:
+            return false
+        }
+        return true
+    }
+
+    /// Drops and places songs through Music.app at once. Returns nil when
+    /// Music.app failed, or when the playlist turned out to be gone, which
+    /// Radio then forgets.
+    private func update(_ playlist: inout Playlist, dropping drops: [TrackToDrop], placing tracks: [TrackToPlace],
+                        music: inout MusicAppSession) async throws -> [MusicAppOutcome]? {
+        guard let musicApp, music.failure == nil, let id = playlist.musicID else { return nil }
+        let outcomes: [MusicAppOutcome]?
+        do {
+            outcomes = try await musicApp.update(playlist: id, dropping: drops.map { $0.song! }, placing: tracks.map { $0.song! })
+        } catch {
+            music.failure = String(describing: error)
+            return nil
+        }
+        music.succeeded = true
+        if outcomes == nil {
+            // Deleted in Music; placing the next song makes a new one.
+            try store.forgetEntries(of: playlist.kind)
+            try store.setMusicPlaylistID(nil, for: playlist.kind)
+            playlist.musicID = nil
+        }
+        return outcomes
     }
 
     /// Starts every comment Radio writes, so it replaces only its own.
@@ -271,9 +357,9 @@ extension Radio {
     }
 
     /// Leaves one entry per track in the playlist before the sync edits it.
-    /// Music.app keeps a copy of a playlist's entries each time it changes
-    /// the playlist, and on 2026-12-13 "Radio" held one song 16,384 times,
-    /// so each edit kept 912 KB and Music grew by about 2.8 GB a day. See
+    /// Music.app keeps two copies of a playlist's entries each time it
+    /// deletes any, and on 2026-12-13 "Radio" held one song 16,384 times, so
+    /// each copy took 912 KB and Music grew by about 2.8 GB a day. See
     /// docs/design.md.
     private func removeDuplicates(from playlist: Playlist, music: inout MusicAppSession) async -> Int {
         guard let musicApp, music.failure == nil, let id = playlist.musicID else { return 0 }
