@@ -505,15 +505,17 @@ before and after each step while Radio's sync lock held its syncs back:
 
 Radio's own runs kept two copies a sync too. After `bin/deploy` installed
 the update at 3:19 PM on 2026-12-13, `heap` counted Music's blocks of 96
-and 112 KB that evening, before and after each of five runs that moved 4 to
-24 songs to the end of "Radio Archive", which held 1,758 entries:
+and 112 KB that evening, before and after each of six runs that moved 3 to
+24 songs to the end of "Radio Archive", which held 1,758 entries at first:
 
-- Each run added one block of 112 KB and one of 96 KB, where the old way
-  kept about 31 copies a run. At about 56 bytes an entry, 96 KB holds up to
-  1,755 entries, so they probably hold the archive's entries from before
-  its delete and after it.
-- Two runs had songs waiting for the library, which hold back the songs
-  played after them, and one of them also added 4 songs to the archive.
+- Each run kept two copies, where the old way kept about 31 a run, and
+  their sizes fit the archive's entries from before its delete and after
+  it. At about 56 bytes an entry, 96 KB holds up to 1,755 entries: the five
+  runs that moved 4 to 24 songs each added one block of 112 KB and one of
+  96 KB, and the one that moved 3 of 1,762, leaving 1,759, added two of
+  112 KB.
+- Three runs had songs waiting for the library, which hold back the songs
+  played after them, and two of them also added songs to the archive.
   Each kept two copies.
 - Neither count changed between runs.
 
