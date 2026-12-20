@@ -76,7 +76,10 @@ decisions, the constraints they rest on, and the questions still open. Feed deta
   its resident size 1.5 GB, an average growth of about 2.8 GB a day.
   Between Radio's restarts from 2026-12-07 to 2026-12-13, while Music was
   stopped or paused, it grew 2.7 to 3.0 GB a day. The next item explains
-  most of it.
+  most of it. In the week after Radio
+  [kept one entry per track](#keep-one-entry-per-track-in-each-playlist)
+  and [deleted a playlist's entries at once](#delete-a-playlists-entries-at-once),
+  it grew about 0.03 GB a day.
 - **Music.app keeps two copies of a playlist's entries each time it deletes
   any of them.** Each copy takes about 56 bytes an entry, and Music keeps it
   until it quits. One delete keeps two however many entries it removes, and
@@ -423,12 +426,21 @@ The tradeoffs:
 - Radio can't stop whatever copies the entries, only clear the copies at
   its next sync, at a cost of two changes per repeated track.
 
-Removing the copies is expected to cut Music's growth from about 2.8 GB to
-about 0.5 GB a day, so it reaches 4 GB in about a week rather than 30
-hours. "Radio Archive"'s changes, about 0.3 GB a day at 1,758 entries,
-become the largest share, and grow with the archive, until
+Removing the copies was expected to cut Music's growth from about 2.8 GB to
+about 0.5 GB a day, with "Radio Archive"'s changes, about 0.3 GB a day at
+1,758 entries, the largest share until
 [deleting a playlist's entries at once](#delete-a-playlists-entries-at-once)
-cuts them. jubishop/radio#13 measures the result a week after the deploy.
+cut them, as it did 5 hours 20 minutes later. jubishop/radio#13 measured
+both together, over a week without a restart: from the first sync that
+removed the copies, at 9:59 AM PST on 2026-12-13, to 9:09 AM on
+2026-12-20, Music grew from 262 MB to 611 MB in 651 runs, 0.05 GB a day,
+and a line fitted to those runs rises 0.03 GB a day, against 2.7 to 3.0 GB
+a day before. At that rate, it would pass 4 GB in over three months. The
+archive's two copies in each sync that moved its songs come to about
+20 MB a day of it, so the 0.35 GB a day that changes didn't explain is
+gone too. That first sync removed 16,414 entries, no later one removed
+any, and on 2026-12-20 "Radio" held 101 entries, each a different track:
+Radio's 100 and blink-182's "ONE MORE TIME", which Radio doesn't hold.
 
 ### Take Apple's new title when Music.app can't find a song
 
