@@ -4,9 +4,9 @@ status: current
 
 # Operations
 
-This page covers how to install Radio on the Mac mini, connect it to Apple
-Music, follow stations, and review songs. The reasons behind each choice are
-in [Radio design](design.md).
+This page covers how to install Radio on the primary Mac, `jubi.local`,
+connect it to Apple Music, follow stations, and review songs. The reasons
+behind each choice are in [Radio design](design.md).
 
 ## Install or update
 
@@ -47,9 +47,9 @@ six months.
    Radio copies the key into its data directory, so the download can be
    deleted afterward.
 4. Open `/auth` on the dashboard's Tailscale name, such as
-   `http://mac-mini.tail1234.ts.net:8102/auth`, from any device on the
-   tailnet, or <http://localhost:8102/auth> on the Mac mini, and sign in with
-   the Apple ID that owns the library. Sign-in is refused across the home
+   `http://primary-mac.tail1234.ts.net:8102/auth`, from any device on the
+   tailnet, or <http://localhost:8102/auth> on the primary Mac, and sign in
+   with the Apple ID that owns the library. Sign-in is refused across the home
    network.
 
 The next scheduled run matches songs and creates four playlists, which every
@@ -81,13 +81,13 @@ station feeds. Run `radio sync` to do it immediately.
 Every playlist ends with the most recently played song. Sort one by
 **Playlist Order, descending** to see it newest first.
 
-Music.app makes every change to the playlists, so Music.app on the Mac mini
+Music.app makes every change to the playlists, so Music.app on the primary Mac
 must stay signed in with **Sync Library** on. Radio asks Apple to add a new
 song to your library, and Music.app puts it in the playlists once it reaches
 the Mac, usually on the next run, about 15 minutes later.
 Approve "radio wants access to control Music" the first time Radio uses it.
 The prompt stays up for only two minutes, during a scheduled run that has a
-song to place or drop. To bring it up while you're at the Mac mini, run
+song to place or drop. To bring it up while you're at the primary Mac, run
 `launchctl kickstart gui/$(id -u)/com.jubishop.radio.run`. Once you've
 answered, change the choice in System Settings > Privacy & Security >
 Automation. `bin/deploy` signs the binary with your Apple Development
@@ -105,7 +105,7 @@ shows "sign-in expired". Repeat step 4.
   every minute. Radio serves plain HTTP, so an `https://` address fails at
   once; use `http://`. Away from home, a device on the Mac's tailnet can open
   it at the Mac's full Tailscale name, such as
-  `http://mac-mini.tail1234.ts.net:8102`, or its Tailscale IP address.
+  `http://primary-mac.tail1234.ts.net:8102`, or its Tailscale IP address.
 - **Review:** <http://jubi.local:8102/review> lists songs needing review
   first, then every song Jev or you matched or you ignored, newest first,
   each with an undo. In Terminal, use `radio unmatched`, then
@@ -185,7 +185,7 @@ alerts:
   the first minutes after a new MusicKit key is created;
 - one when Music has stopped taking in library changes for 30 minutes,
   usually because an alert is waiting for Music to be opened. Open Music on
-  the Mac mini and close the alert. Until then, new songs can't join the
+  the primary Mac and close the alert. Until then, new songs can't join the
   playlists. The dashboard and `radio status` show this as soon as a run
   finds it.
 
@@ -201,11 +201,11 @@ Alerts and reminders link to `RADIO_DASHBOARD_URL`, which `bin/deploy` reads
 from `.env` in the checkout it runs from. Git ignores that file, so the
 address stays out of this public repository. Set it to the Mac's full
 Tailscale name, such as
-`RADIO_DASHBOARD_URL=http://mac-mini.tail1234.ts.net:8102`, so the links open
+`RADIO_DASHBOARD_URL=http://primary-mac.tail1234.ts.net:8102`, so the links open
 on any device on the tailnet, then run `bin/deploy`. Without it, they link to
 `http://jubi.local:8102`, which opens only on the home network. The sign-in
 alert links to the Tailscale name's `/auth` too, and without one, to
-`http://localhost:8102/auth` on the Mac mini.
+`http://localhost:8102/auth` on the primary Mac.
 
 ## Stop or remove
 

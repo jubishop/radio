@@ -4,7 +4,7 @@ import Foundation
 /// dynamic value goes through `escape`.
 enum Pages {
     /// `signIn` is where to sign in to Apple Music, such as
-    /// "http://localhost:8102/auth on the Mac mini".
+    /// "http://localhost:8102/auth on the primary Mac".
     static func dashboard(_ status: RadioStatus, signIn: String) -> String {
         var body = """
             <header>
@@ -24,7 +24,7 @@ enum Pages {
         }
         if let since = status.musicBehindSince {
             body += "<p class=\"problem\">Music stopped taking in library changes around \(escape(displayTime(since))), "
-                + "probably because an alert is waiting for Music to be opened. Open Music on the Mac mini to see it. "
+                + "probably because an alert is waiting for Music to be opened. Open Music on the primary Mac to see it. "
                 + "Until then, new songs can't join the playlists.</p>"
         }
         if let error = status.jevError {
@@ -444,7 +444,7 @@ enum Pages {
 
     static func signInElsewhere(_ signIn: String) -> String {
         page(title: "Sign in · Radio", body: """
-            <h1>Sign in on the Mac mini or over Tailscale</h1>
+            <h1>Sign in on the primary Mac or over Tailscale</h1>
             <p>Apple Music sign-in works only on the Mac running Radio and over Tailscale,
             not across the home network. Open \(escape(signIn)).</p>
             """, refresh: false)

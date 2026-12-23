@@ -53,7 +53,7 @@ import Testing
 
         #expect(harness.pushes == ["Radio: Apple Music sign-in needed"])
         #expect(harness.pushLinks == ["http://localhost:8102/auth"])
-        #expect(harness.pushMessages.first?.contains("To sign in again, open http://localhost:8102/auth on the Mac mini.") == true)
+        #expect(harness.pushMessages.first?.contains("To sign in again, open http://localhost:8102/auth on the primary Mac.") == true)
         guard case .rejected = try await harness.radio.appleMusicState() else {
             Issue.record("expected a rejected sign-in")
             return
@@ -106,12 +106,14 @@ import Testing
             WebRequest(method: "GET", path: "/", query: [:], headers: [:], body: Data(), isFromThisMacOrTailnet: false)
         ).body, as: UTF8.self)
         #expect(page.contains("Music stopped taking in library changes around \(displayTime(firstRun))"))
+        #expect(page.contains("Open Music on the primary Mac to see it."))
 
         harness.clock.advance(hours: 0.25)
         _ = try await harness.radio.run()
         harness.clock.advance(hours: 0.25)
         _ = try await harness.radio.run()
         #expect(harness.pushes == ["Radio: Music needs attention"])
+        #expect(harness.pushMessages.first?.hasPrefix("Music on the primary Mac stopped taking in library changes") == true)
         #expect(harness.pushLinks == ["http://jubi.local:8102"])
 
         harness.musicApp.setBehind(false)
@@ -270,7 +272,7 @@ import Testing
     /// Sign-in works over Tailscale, so with a Tailscale dashboard the alert
     /// links where any of the user's devices can sign in.
     @Test func theSignInAlertLinksToATailscaleDashboard() async throws {
-        let dashboard = "http://mac-mini.tail1234.ts.net:8102"
+        let dashboard = "http://primary-mac.tail1234.ts.net:8102"
         let harness = try Harness(dashboardURL: dashboard)
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
@@ -284,11 +286,11 @@ import Testing
 
         #expect(harness.pushLinks == ["\(dashboard)/auth"])
         #expect(harness.pushMessages.first?.hasSuffix("To sign in again, open \(dashboard)/auth.") == true)
-        #expect(harness.pushMessages.first?.contains("Mac mini") == false)
+        #expect(harness.pushMessages.first?.contains("primary Mac") == false)
     }
 
     @Test func alertsLinkToTheConfiguredDashboard() async throws {
-        let dashboard = "http://mac-mini.tail1234.ts.net:8102"
+        let dashboard = "http://primary-mac.tail1234.ts.net:8102"
         let harness = try Harness(dashboardURL: dashboard)
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")

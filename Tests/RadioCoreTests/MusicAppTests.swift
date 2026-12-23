@@ -871,9 +871,9 @@ import Testing
         #expect(harness.music.comment(of: "A") == "📻 \(minute(harness.clock.now - 15 * 60)) · Alt 102.1")
     }
 
-    /// Databases from earlier releases (schema 1, and schema 2 on the Mac
-    /// mini since 2026-10-13) gave each station its own playlist. The first
-    /// release also accepted DJ mixes that the matcher now rejects.
+    /// Databases from earlier releases (schema 1, and schema 2 on the
+    /// primary Mac since 2026-10-13) gave each station its own playlist. The
+    /// first release also accepted DJ mixes that the matcher now rejects.
     @Test func upgradingStartsOneRadioPlaylistWithEverySongAndReplacesDJMixes() async throws {
         let harness = try Harness()
         try await harness.signIn()
@@ -925,7 +925,7 @@ import Testing
         #expect(try await upgraded.status().playlistCount == 3)
     }
 
-    /// The Mac mini's database since 2026-10-13 (schema 3) already has a
+    /// The primary Mac's database since 2026-10-13 (schema 3) already has a
     /// "Radio" playlist, which the archive must not replace or duplicate.
     @Test func upgradingKeepsTheRadioPlaylistAndStartsTheArchive() async throws {
         let harness = try Harness()
@@ -969,7 +969,7 @@ import Testing
         #expect(try await upgraded.status().stations.first?.recentlyAdded.map(\.title) == ["Numb", "Savior"])
     }
 
-    /// The Mac mini's database on 2026-10-13 (schema 4) listed songs that
+    /// The primary Mac's database on 2026-10-13 (schema 4) listed songs that
     /// Music.app had wiped out of both playlists. Placing every entry again
     /// restores them, in play order.
     @Test func upgradingRestoresSongsMusicWipedOut() async throws {
@@ -1021,7 +1021,7 @@ import Testing
         #expect((status.playlistCount, status.archiveCount) == (4, 4))
     }
 
-    /// The Mac mini's database on 2026-10-13 (schema 5) had songs in both
+    /// The primary Mac's database on 2026-10-13 (schema 5) had songs in both
     /// playlists and no comments. They get comments without moving.
     @Test func upgradingCommentsTheSongsAlreadyInThePlaylists() async throws {
         let harness = try Harness()

@@ -177,7 +177,7 @@ public actor Radio {
     public nonisolated let signInURL: String
     /// The sign-in page and, when only this Mac can open it, where.
     public nonisolated var signInDirections: String {
-        signInURL.hasPrefix("http://localhost") ? "\(signInURL) on the Mac mini" : signInURL
+        signInURL.hasPrefix("http://localhost") ? "\(signInURL) on the primary Mac" : signInURL
     }
 
     /// Alert when a feed has failed for this long. Audacy's feed keeps about
@@ -556,7 +556,7 @@ public actor Radio {
         else { return }
         let sent = try await notifier.send(
             title: "Radio: Music needs attention",
-            message: "Music on the Mac mini stopped taking in library changes around \(displayTime(since)), "
+            message: "Music on the primary Mac stopped taking in library changes around \(displayTime(since)), "
                 + "probably because an alert is waiting for Music to be opened. Open Music to see it. "
                 + "Until then, new songs can't join the playlists.",
             link: dashboardURL

@@ -16,9 +16,9 @@ decisions, the constraints they rest on, and the questions still open. Feed deta
 
 ## Constraints
 
-- **Runs on the user's Mac mini.** The user set this requirement on
-  2026-10-13. On that date, the machine's `pmset` sleep setting was `0` (it
-  never sleeps) and it had been up for 13 days.
+- **Runs on the user's primary Mac, `jubi.local`.** The user set this
+  requirement on 2026-10-13. On that date, the machine's `pmset` sleep setting
+  was `0` (it never sleeps) and it had been up for 13 days.
 - **Audacy's feed keeps only the last 50 plays,** about four hours, and
   older plays can't be fetched. If the logger stops for longer than that,
   those plays are lost. iHeartRadio's feed returns up to 200 plays, about 18
@@ -139,7 +139,7 @@ tags, or AVFoundation.
 
 The user's plan ruled out a cloud scheduled task because hourly runs would
 miss songs. With a four-hour feed window, an hourly run would catch every
-play, so that reason no longer applies. The logger stays on the Mac mini
+play, so that reason no longer applies. The logger stays on the primary Mac
 because the user requires it.
 
 ### Keep the playlist up to date
@@ -184,13 +184,13 @@ No Apple interface Radio can use reorders a playlist:
   `add`, `edit`) as `@available(macOS, unavailable)`, checked 2026-10-13.
 - Music.app's scripting `move` command applies only to playlists.
 
-Radio therefore moves the song through Music.app on the Mac mini: it copies
-the entry to the end of the same playlist, then deletes the original. New
-songs were still added through the web API until a
+Radio therefore moves the song through Music.app on the primary Mac: it
+copies the entry to the end of the same playlist, then deletes the original.
+New songs were still added through the web API until a
 [later decision](#change-the-playlists-only-through-musicapp) the same day.
 Costs:
 
-- Music.app on the Mac mini must stay signed in with Sync Library on.
+- Music.app on the primary Mac must stay signed in with Sync Library on.
 - The user approves "radio wants to control Music" once.
 - `bin/deploy` signs the binary with the user's Apple Development identity,
   so that approval survives updates.
@@ -312,7 +312,7 @@ makes the stall visible:
   one sent a false alert that evening. Music.app caught up after every one
   of those notes, so the revision check finds none of those runs behind.
 - **Alert:** once Music has been behind for 30 minutes, one Pushover alert
-  says to open Music on the Mac mini, and links to the dashboard. It can
+  says to open Music on the primary Mac, and links to the dashboard. It can
   alert again only after Music catches up. The dashboard and `radio status`
   show the problem as soon as a run finds it.
 
@@ -650,7 +650,7 @@ songs, and "Espresso" (35 plays, 4 skips) would have left first.
 
 The tradeoffs:
 
-- Plays on other devices count once Music on the Mac mini has them through
+- Plays on other devices count once Music on the primary Mac has them through
   Sync Library.
 - Titles match as placing does, so another song with the same title and
   artist adds its plays.
@@ -743,16 +743,16 @@ first, under the rules [above](#push-the-song-you-played-most-out-of-radio).
 The user asked whether every song they play counts as a play or a skip. It
 doesn't: Music.app counts a play when a song plays to the end and a skip when
 it's skipped about 2 to 20 seconds in, so a song left after that counts as
-neither, and Radio read only those two counts. The user listens on the Mac
-mini and on other devices, including CarPlay, and chose:
+neither, and Radio read only those two counts. The user listens on the
+primary Mac and on other devices, including CarPlay, and chose:
 
 - **Favorites and Suggest Less leave first.** A song favorited or marked
   Suggest Less in Music leaves before every other song, whatever its plays
   and skips. Among the rest, the song with the most plays and skips, summed,
   leaves first, then the one the stations played longest ago, as before.
   CarPlay has a Suggest Less button, and Siri's "I don't like this song" and
-  "Favorite this song" work there too. Both marks reach Music.app on the Mac
-  mini through Sync Library: on 2026-10-29 it held 474 favorites, and a
+  "Favorite this song" work there too. Both marks reach Music.app on the
+  primary Mac through Sync Library: on 2026-10-29 it held 474 favorites, and a
   Suggest Less the user set on their iPhone arrived within a minute.
 - **Earlier favorites count.** On 2026-10-29, 101 of Radio's 981 songs were
   favorited, 6 of them in "Radio (Unplayed)" with no plays or skips. The user
@@ -768,8 +768,8 @@ A song left after about 20 seconds without a mark still counts as nothing.
 
 Ruled out on 2026-10-29:
 
-- **Timing playback on the Mac mini.** Music.app announces each play, pause,
-  and track change to other processes, so a third LaunchAgent could time
+- **Timing playback on the primary Mac.** Music.app announces each play,
+  pause, and track change to other processes, so a third LaunchAgent could time
   each song there and count one left partway through. The user chose not to
   take on that complexity, since marks cover the gap on every device.
 - **Apple Music's listening history.** The API's recently played tracks have
@@ -1007,7 +1007,7 @@ Accepted 2026-10-19. The user asked to open the dashboard from their phone
 away from home, over Tailscale. Radio now also serves requests whose `Host`
 ends in `.ts.net`. Only Tailscale assigns and resolves those names, so no
 outside site can claim one for this Mac. A short MagicDNS name, such as
-`http://mac-mini:8102`, still gets a 403, so use the full `.ts.net` name or
+`http://primary-mac:8102`, still gets a 403, so use the full `.ts.net` name or
 the Mac's Tailscale IP address. Chromium's HSTS preload list didn't include
 `ts.net` on 2026-10-19, so browsers don't force those names to HTTPS.
 
@@ -1026,8 +1026,8 @@ LaunchAgents' environment. Without it, links fall back to
 on the home network.
 
 Changed 2026-12-08. The user asked for Apple Music sign-in to work over
-Tailscale, after an expired sign-in alert sent them to `localhost` on the Mac
-mini. The sign-in page and its token post now answer connections from
+Tailscale, after an expired sign-in alert sent them to `localhost` on the
+primary Mac. The sign-in page and its token post now answer connections from
 Tailscale addresses, 100.64.0.0/10 and fd7a:115c:a1e0::/48, as well as this
 Mac. Tailscale encrypts that traffic and admits only the user's devices, so
 the developer token still never crosses the home network unencrypted, and
@@ -1035,8 +1035,8 @@ other devices on the home network still get a 403. The check reads the
 connection's source address, not `Host`, since any device can send a `.ts.net`
 `Host`. When `RADIO_DASHBOARD_URL` is a `.ts.net` name, the sign-in alert, the
 dashboard, and the CLI point at its `/auth`; otherwise they keep
-`http://localhost:8102/auth` on the Mac mini. On 2026-12-08, iOS Safari in the
-Simulator loaded the page over plain HTTP at the `.ts.net` name, MusicKit
+`http://localhost:8102/auth` on the primary Mac. On 2026-12-08, iOS Safari in
+the Simulator loaded the page over plain HTTP at the `.ts.net` name, MusicKit
 started, and Apple's account sign-in opened; a full sign-in wasn't tried, as it
 needs the user's Apple ID.
 

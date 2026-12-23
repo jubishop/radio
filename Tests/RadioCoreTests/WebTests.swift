@@ -415,6 +415,7 @@ import Testing
 
         #expect(remote.status == 403)
         #expect(!text(remote).contains("developerToken"))
+        #expect(text(remote).contains("Sign in on the primary Mac or over Tailscale"))
         #expect(local.status == 200)
         #expect(text(local).contains("musickit.js"))
         #expect(remoteToken.status == 403)
@@ -448,7 +449,7 @@ import Testing
         // can claim one for this Mac either.
         for host in [
             "jubi.local:8102", "Jubi.Local", "localhost:8102", "127.0.0.1:8102", "192.168.1.20:8102", "[::1]:8102",
-            "mac-mini.tail1234.ts.net:8102", "Mac-Mini.Tail1234.TS.NET",
+            "primary-mac.tail1234.ts.net:8102", "Primary-Mac.Tail1234.TS.NET",
         ] {
             #expect(await status("/", host: host) == 200, "\(host)")
         }
@@ -457,7 +458,7 @@ import Testing
         // the dashboard and the sign-in page's developer token its own.
         for host in [
             "rebind.attacker.example:8102", "jubi.local.attacker.example", "localhost.attacker.example",
-            "mac-mini.tail1234.ts.net.attacker.example", "attacker-ts.net",
+            "primary-mac.tail1234.ts.net.attacker.example", "attacker-ts.net",
         ] {
             #expect(await status("/", host: host) == 403, "\(host)")
             #expect(await status("/auth", host: host) == 403, "\(host)")

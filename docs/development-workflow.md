@@ -58,10 +58,10 @@ Follow the
 
 ## Deployment
 
-Radio runs on the Mac mini. Deploy by running `bin/deploy` from an up-to-date
-`main` checkout. It builds a release binary, installs it as `~/.local/bin/radio`,
-and reloads both LaunchAgents. [Operations](operations.md) covers first-time
-setup and day-to-day use.
+Radio runs on the primary Mac, `jubi.local`. Deploy by running `bin/deploy`
+there from an up-to-date `main` checkout. It builds a release binary, installs
+it as `~/.local/bin/radio`, and reloads both LaunchAgents.
+[Operations](operations.md) covers first-time setup and day-to-day use.
 
 Pushing never deploys. Changes to Markdown, tests, or CI need no
 `bin/deploy`. Run it after any change to `Package.swift`, `Sources/`, or
