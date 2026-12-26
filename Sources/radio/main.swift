@@ -28,7 +28,7 @@ let usage = """
       match <id> <link>       Use any Apple Music song link
       ignore <id>             Never add this song
       reviewed                List songs Jev or you matched, and songs you
-                              ignored, newest first
+                              or Radio ignored, newest first
       undo <id>               Send one of those back for review
 
     Setup and data
@@ -97,6 +97,7 @@ func printSync(_ report: SyncReport) {
         return parts.isEmpty ? nil : "\(name): " + parts.joined(separator: ", ")
     }
     var summary = "\(report.matched) matched, \(report.held) held for review"
+    if report.ignored > 0 { summary += ", \(report.ignored) ignored, not found in Apple Music" }
     if report.jevMatched > 0 { summary += ", \(report.jevMatched) matched by Jev" }
     var details = changes
     if report.replaced > 0 { details.append("replaced \(report.replaced) rejected matches") }
@@ -202,6 +203,7 @@ func main(_ arguments: [String]) async throws -> Int32 {
             case .jev(let score, let model): "matched by Jev, \(score.formatted(.number.precision(.fractionLength(2)))) from \(model)"
             case .manual: "matched by you"
             case .ignored: "ignored by you"
+            case .notFound: "ignored by Radio, not found in Apple Music"
             }
             let pick = song.catalog.map { " → \($0.artistName) – \($0.name)" } ?? ""
             print("\(song.id)  \(song.artist) – \(song.title)\(pick)  (\(decision), \(displayTime(song.decidedAt)))")

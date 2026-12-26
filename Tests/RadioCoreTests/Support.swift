@@ -264,12 +264,16 @@ final class FakeAppleMusic: Sendable {
     private let releaseDates = Mutex<[String: String]>([:])
     private let state = Mutex(State())
     private let userStatus = Mutex(200)
+    private let searchTerms = Mutex<[String]>([])
+    /// The text of each catalog search, oldest first.
+    var searches: [String] { searchTerms.withLock { $0 } }
 
     init(http: FakeHTTP) {
         http.on("GET https://api.music.apple.com/v1/catalog/us/search") { [self] request in
             let term = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first { $0.name == "term" }?.value?.lowercased() ?? ""
-            let words = term.split(separator: " ")
+                .queryItems?.first { $0.name == "term" }?.value ?? ""
+            searchTerms.withLock { $0.append(term) }
+            let words = term.lowercased().split(separator: " ")
             let results = catalog.withLock { $0 }.filter { song in
                 let text = "\(song.artistName) \(song.name)".lowercased()
                 return words.allSatisfy { text.contains($0) }
@@ -816,6 +820,12 @@ struct Harness {
 
     func play(_ artist: String, _ title: String, on feedID: String = "101-1041", minutesAgo: Double = 0) {
         audacy.play(artist, title, on: feedID, at: clock.now.addingTimeInterval(-minutesAgo * 60))
+    }
+
+    /// Plays a song Radio holds for review, since Apple Music has it only live.
+    func playHeld(_ artist: String, _ title: String, minutesAgo: Double = 0) {
+        music.addToCatalog(artist, "\(title) (Live)")
+        play(artist, title, minutesAgo: minutesAgo)
     }
 
     var pushes: [String] { pushFields("title") }

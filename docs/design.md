@@ -877,7 +877,8 @@ the station played one. Any other song is held back for review on the
 lists each held-back song with its station, play count, last play time, and
 Apple Music's top three candidates with links. From the page you can pick a
 candidate, paste any Apple Music song link, or ignore the song for good. A
-choice is remembered for that song across every station.
+choice is remembered for that song across every station. A song Apple Music
+has nothing for is [ignored](#ignore-songs-apple-music-doesnt-have) instead.
 
 The user chose strict matching because the API can't remove a wrong track,
 so a bad match would stay in the playlist until it's deleted by hand in Music.
@@ -894,6 +895,33 @@ rechecks held songs against their stored candidates as well. Replayed against
 the live database that day, the fix rejected none of the 539 automatic
 matches, cleared five of the nine held songs, and would have matched four of
 the 15 earlier manual picks.
+
+### Ignore songs Apple Music doesn't have
+
+Accepted 2026-12-26. The user asked Radio to ignore a song, without telling
+them, when nothing in Apple Music matches it at all, like the
+"2026-12-23 19:43:06 – Mu4c005" they had just dismissed. Radio ignores a song
+only when its search returns no songs. One with candidates still goes to Jev
+and then to review, however low Jev scores them, because the user had matched
+songs Jev scored as low as 0.02.
+
+An empty search doesn't prove that Apple lacks the song. By that day, 31
+searches had found nothing, and the user had matched 3 of those songs by link.
+Repeating the 31 searches showed two causes, and Radio handles both:
+
+- **The credit differs.** Apple finds nothing for "Sera Cahoon And Tomo
+  Nakayama Crows", since it spells the first name "Cahoone", but finds the
+  song for "Sera Cahoon Crows". So before ignoring a song, Radio searches once
+  more with the lead artist alone, leaving out featured credits and notes in
+  parentheses, even ones the station cut off. That found something for all 3 songs the user matched,
+  and the right song for 4 of the 28 they had ignored.
+- **Apple finds it later.** The same search now finds 6 more of those 28.
+  So when a song Radio ignored plays again, Radio searches again. One that
+  never plays again stays ignored even if Apple adds it.
+
+The review page and `radio reviewed` list these songs among past decisions, so
+one can be undone, but they never count as waiting for review. A song the user
+ignored stays ignored however often it plays.
 
 ### Let Jev resolve held-back songs
 
@@ -967,7 +995,8 @@ they decided, so any of it can be undone, with what needs them at the top.
 From top to bottom, the page lists songs needing review, then every song
 Jev or the user matched, newest decision first. Songs the user ignored,
 meaning never add and never ask again, are in that list too, so an ignore can
-be undone without Terminal. The user agreed to this the same day. Automatic
+be undone without Terminal, and so are those
+[Radio ignored](#ignore-songs-apple-music-doesnt-have). The user agreed to this the same day. Automatic
 matches aren't listed, since there were 539 of them.
 
 Undo puts a song back at the top of the page at once. When the song was
@@ -1124,7 +1153,7 @@ logged play:
 
 Both count every song matched to one Apple Music song as that song, as the
 playlist pages do, so differently credited plays add up. They leave out
-songs the user ignored. The week is rolling, ending now. Plays a day count
+ignored songs. The week is rolling, ending now. Plays a day count
 only the part of the week since a station's first logged play, and at least
 a day, so a station added this week isn't undercounted.
 
@@ -1353,7 +1382,7 @@ explicitly approved them.
   duplicated playlists, and the API can't delete a playlist.
 - **Alternate versions:** a catalog candidate is rejected when its title or
   album marks an alternate version, unless the played title does too, and a
-  song with no accepted candidate is held for review. Title marks are live,
+  song with only rejected candidates is held for review. Title marks are live,
   acoustic, remix, mix, mixed, karaoke, instrumental, demo, unplugged, sped
   up, slowed, and a cappella, in parentheses, brackets, or after a dash.
   Album marks add "DJ Mix", "Mixed by", "Continuous Mix", tribute, and

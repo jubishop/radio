@@ -42,6 +42,17 @@ enum SongIdentity {
         return "\(primary) \(baseTitle(title))"
     }
 
+    /// A broader search for a song whose first one found nothing: the lead
+    /// artist and the title, without other artists or notes, even one the
+    /// station cut off before its closing parenthesis. Apple's search finds
+    /// nothing when it credits the song without one of the words.
+    static func leadSearchTerm(artist: String, title: String) -> String {
+        let note = #"\s+[\(\[].*$"#
+        let others = #"(\s+(and|with|x|feat|ft|featuring|vs)\b|\s+f/|\s+\+\s|\s*[/,&]).*$"#
+        let lead = cut(cut(artist, from: note), from: others)
+        return "\(lead) \(cut(cut(baseTitle(title), from: note), from: titleCreditPattern))"
+    }
+
     static func primaryArtist(_ artist: String) -> String {
         normalizeArtist(artistParts(artist).first ?? artist)
     }
@@ -81,10 +92,16 @@ enum SongIdentity {
     /// featured credit, as in "Rein Me In Ft. Olivia Dean". `key` keeps the
     /// credit, so logged songs keep their keys.
     static func matchingTitle(_ title: String) -> String {
-        let base = baseTitle(title)
-        let uncredited = base.replacingOccurrences(of: #"\s+(ft|feat|featuring)\b.*$"#, with: "",
-                                                   options: [.regularExpression, .caseInsensitive])
-        return normalize(uncredited.isEmpty ? base : uncredited)
+        normalize(cut(baseTitle(title), from: titleCreditPattern))
+    }
+
+    private static let titleCreditPattern = #"\s+(ft|feat|featuring)\b.*$"#
+
+    /// The text before a pattern's match, or all of it when nothing is left.
+    private static func cut(_ text: String, from pattern: String) -> String {
+        let kept = text.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespaces)
+        return kept.isEmpty ? text : kept
     }
 
     static func normalize(_ text: String) -> String {

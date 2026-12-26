@@ -168,8 +168,8 @@ import Testing
         _ = try await harness.radio.run()
 
         harness.clock.advance(hours: 12)
-        harness.play("Unknown Band", "First")
-        harness.play("Unknown Band", "Second", minutesAgo: 1)
+        harness.playHeld("Unknown Band", "First")
+        harness.playHeld("Unknown Band", "Second", minutesAgo: 1)
         _ = try await harness.radio.run()
         #expect(harness.pushes.isEmpty)
         #expect(harness.emails.isEmpty)
@@ -201,7 +201,7 @@ import Testing
         let harness = try Harness()
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
-        harness.play("Unknown Band", "First")
+        harness.playHeld("Unknown Band", "First")
         _ = try await harness.radio.run()
 
         harness.clock.advance(hours: 24.25)
@@ -227,7 +227,7 @@ import Testing
         let harness = try Harness()
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
-        harness.play("Unknown Band", "First")
+        harness.playHeld("Unknown Band", "First")
         _ = try await harness.radio.run()
 
         harness.clock.advance(days: 1.75)
@@ -249,7 +249,7 @@ import Testing
         harness.music.addToCatalog("Nirvana", "Lake of Fire (Live Acoustic)", album: "MTV Unplugged In New York")
         harness.jev.score("Lake of Fire (Live Acoustic)", 0.6)
         harness.play("Nirvana", "Lake Of Fire", minutesAgo: 5)
-        harness.play("Simon & <Unknown>", "Nobody Knows")
+        harness.playHeld("Simon & <Unknown>", "Nobody Knows")
         _ = try await harness.radio.run()
         harness.clock.advance(days: 1)
         _ = try await harness.radio.run()
@@ -294,7 +294,7 @@ import Testing
         let harness = try Harness(dashboardURL: dashboard)
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
-        harness.play("Unknown Band", "First")
+        harness.playHeld("Unknown Band", "First")
         _ = try await harness.radio.run()
         harness.audacy.setFailing("101-1041", true)
         harness.clock.advance(hours: 2)
@@ -313,7 +313,7 @@ import Testing
         let harness = try Harness()
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
-        harness.play("Unknown Band", "First")
+        harness.playHeld("Unknown Band", "First")
         _ = try await harness.radio.run()
 
         harness.http.on("POST https://api.resend.com/") { _ in json(["message": "unavailable"], status: 500) }
@@ -333,7 +333,7 @@ import Testing
         let harness = try Harness(pushover: pushover, email: !pushover)
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
-        harness.play("Unknown Band", "First")
+        harness.playHeld("Unknown Band", "First")
         _ = try await harness.radio.run()
 
         harness.clock.advance(days: 1)

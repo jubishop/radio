@@ -136,13 +136,15 @@ public struct HeldSong: Equatable, Sendable {
     public var candidates: [CatalogSong]
 }
 
-/// A held-back song that Jev or the user has decided.
+/// A song that Jev or the user has decided, or that Radio ignored.
 public struct ReviewedSong: Equatable, Sendable {
     public enum Decision: Equatable, Sendable {
         /// Jev matched it, scoring the pick `score`.
         case jev(score: Double, model: String)
         case manual
         case ignored
+        /// Radio ignored it, because Apple Music had nothing for it.
+        case notFound
     }
 
     public var id: Int64
@@ -586,6 +588,8 @@ final class Store {
     // MARK: Plays
 
     /// Records a play and its song. Returns false for a play already logged.
+    /// A song Radio ignored because Apple Music had nothing for it is
+    /// searched for again, since Apple may have added it by now.
     func recordPlay(_ play: FeedPlay, stationID: Int64) throws -> Bool {
         try db.transaction {
             let existing = try db.query(
@@ -599,6 +603,13 @@ final class Store {
                 [.text(key), .text(play.artist), .text(play.title), .text(iso(play.playedAt))]
             )
             let songID = try db.query("SELECT id FROM songs WHERE key = ?", [.text(key)]).first!.int("id")!
+            try db.execute(
+                """
+                UPDATE songs SET status = 'pending', matched_by = NULL, resolved_at = NULL
+                WHERE id = ? AND status = 'ignored' AND matched_by = 'auto'
+                """,
+                [.integer(songID)]
+            )
             try db.execute(
                 "INSERT INTO plays (station_id, play_id, played_at, artist, title, song_id) VALUES (?, ?, ?, ?, ?, ?)",
                 [.integer(stationID), .text(play.playID), .text(iso(play.playedAt)), .text(play.artist), .text(play.title), .integer(songID)]
@@ -737,10 +748,13 @@ final class Store {
         )
     }
 
-    func markIgnored(songID: Int64, at date: Date) throws {
+    /// Ignores a song: "manual" when the user chose to, for good, or "auto"
+    /// when Apple Music had nothing for it, until it plays again. Songs
+    /// ignored before 2026-12-26 have no `matched_by`; the user chose them all.
+    func markIgnored(songID: Int64, by method: String, at date: Date) throws {
         try db.execute(
-            "UPDATE songs SET status = 'ignored', resolved_at = ? WHERE id = ?",
-            [.text(iso(date)), .integer(songID)]
+            "UPDATE songs SET status = 'ignored', matched_by = ?, resolved_at = ? WHERE id = ?",
+            [.text(method), .text(iso(date)), .integer(songID)]
         )
     }
 
@@ -791,8 +805,8 @@ final class Store {
         )
     }
 
-    /// Songs Jev or the user matched, and songs the user ignored, most
-    /// recently decided first.
+    /// Songs Jev or the user matched, and songs the user or Radio ignored,
+    /// most recently decided first.
     func reviewedSongs() throws -> [ReviewedSong] {
         try db.query(
             """
@@ -803,7 +817,7 @@ final class Store {
         ).map { row in
             let song = song(from: row)
             let decision: ReviewedSong.Decision =
-                song.status == .ignored ? .ignored
+                song.status == .ignored ? (song.matchedBy == "auto" ? .notFound : .ignored)
                 : song.matchedBy == "jev" ? .jev(score: row.double("jev_score") ?? 0, model: row.string("jev_model") ?? "")
                 : .manual
             let catalog = song.status == .ignored ? nil : song.catalogID.map {

@@ -108,7 +108,8 @@ shows "sign-in expired". Repeat step 4.
   `http://primary-mac.tail1234.ts.net:8102`, or its Tailscale IP address.
 - **Review:** <http://jubi.local:8102/review> lists songs needing review
   first, then every song Jev or you matched or you ignored, newest first,
-  each with an undo. In Terminal, use `radio unmatched`, then
+  each with an undo. Radio ignores a song on its own when Apple Music has
+  nothing for it, lists it there too, and searches again if it plays again. In Terminal, use `radio unmatched`, then
   `radio match 12a`, `radio match 12 <apple-music-link>`, or
   `radio ignore 12`; `radio reviewed` lists decisions and `radio undo 12`
   sends one back. Once a day, while any song is waiting, Radio sends a

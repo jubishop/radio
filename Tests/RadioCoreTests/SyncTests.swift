@@ -164,7 +164,7 @@ import Testing
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
         let chosen = harness.music.addToCatalog("Temper City", "Self-Aware")
-        harness.play("Temper City", "Self Aware Remix Radio")
+        harness.playHeld("Temper City", "Self Aware Remix Radio")
         _ = try await harness.radio.run()
         let held = try #require(try await harness.radio.heldSongs().first)
 
@@ -250,7 +250,7 @@ import Testing
         _ = try await harness.radio.addStation(slug: "alt1021rva")
         let studio = harness.music.addToCatalog("Nirvana", "Come As You Are")
         harness.play("Nirvana", "Come As You Are", minutesAgo: 5)
-        harness.play("Nirvana", "Come As You Are Radio Edit")
+        harness.playHeld("Nirvana", "Come As You Are Radio Edit")
         _ = try await harness.radio.run()
         let held = try #require(try await harness.radio.heldSongs().first)
         _ = try await harness.radio.match(songID: held.id, choice: .link(studio.url))
@@ -268,7 +268,7 @@ import Testing
         let harness = try Harness()
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
-        harness.play("Unknown Local Band", "Demo Tape")
+        harness.playHeld("Unknown Local Band", "Demo Tape")
         _ = try await harness.radio.run()
         let held = try #require(try await harness.radio.heldSongs().first)
         try await harness.radio.ignore(songID: held.id)
@@ -284,7 +284,7 @@ import Testing
         let harness = try Harness()
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
-        harness.play("Unknown Local Band", "Demo Tape")
+        harness.playHeld("Unknown Local Band", "Demo Tape")
         _ = try await harness.radio.run()
         let held = try #require(try await harness.radio.heldSongs().first)
 
@@ -294,6 +294,113 @@ import Testing
         _ = try await harness.radio.run()
 
         #expect(try await harness.radio.heldSongs().isEmpty)
+        #expect(harness.music.playlists().isEmpty)
+    }
+
+    /// The user asked on 2026-12-26 not to hear about a song that finds
+    /// nothing in Apple Music, such as this one from 107.7 The End.
+    @Test func aSongAppleMusicHasNothingForIsIgnoredWithoutReview() async throws {
+        let harness = try Harness()
+        try await harness.signIn()
+        _ = try await harness.radio.addStation(slug: "alt1021rva")
+        harness.play("2026-12-23 19:43:06", "Mu4c005")
+
+        let report = try await harness.radio.run().sync
+        harness.clock.advance(days: 1)
+        _ = try await harness.radio.run()
+
+        #expect(report.ignored == 1)
+        #expect(report.held == 0)
+        #expect(try await harness.radio.heldSongs().isEmpty)
+        #expect(try await harness.radio.reviewedSongs().map(\.decision) == [.notFound])
+        #expect(harness.pushes.isEmpty)
+        #expect(harness.emails.isEmpty)
+        // Two runs, but one search: only another play looks again.
+        #expect(harness.music.searches == ["2026-12-23 19:43:06 Mu4c005"])
+    }
+
+    /// On 2026-12-26, Apple Music had 6 of the 28 songs the user had ignored
+    /// because the same search once found nothing.
+    @Test func aSongIgnoredForFindingNothingIsSearchedAgainWhenItPlaysAgain() async throws {
+        let harness = try Harness()
+        try await harness.signIn()
+        _ = try await harness.radio.addStation(slug: "alt1021rva")
+        harness.play("River Tramps", "Big Ride")
+        _ = try await harness.radio.run()
+
+        harness.music.addToCatalog("River Tramps", "Big Ride")
+        harness.clock.advance(days: 7)
+        harness.play("River Tramps", "Big Ride")
+        _ = try await harness.radio.run()
+
+        #expect(harness.music.playlists()["Radio"] == ["Big Ride"])
+        #expect(try await harness.radio.reviewedSongs().isEmpty)
+    }
+
+    /// Credits and titles as stations send them, some cut off mid-note, for
+    /// which a search can find nothing though Apple Music has the song.
+    @Test(arguments: [
+        ("Tony Iommi F/Dave Grohl", "Goodbye Lament", "Tony Iommi Goodbye Lament"),
+        ("Sera Cahoon And Tomo Nakayama", "Crows", "Sera Cahoon Crows"),
+        ("Izzy Majcher (Pronounced Major)", "Fruit On The Vine", "Izzy Majcher Fruit On The Vine"),
+        ("The Uncluded (Kimya Dawson / Aesop Rock", "Delicate Cycle", "The Uncluded Delicate Cycle"),
+        ("Julia Jacklin", "Get Away From Me (I Think I'll Love You Soo", "Julia Jacklin Get Away From Me"),
+        ("Nirvana", "Come As You Are Ft. Dave Grohl", "Nirvana Come As You Are"),
+    ])
+    func aSearchThatFindsNothingIsRetriedWithTheLeadArtist(artist: String, title: String, retry: String) async throws {
+        let harness = try Harness()
+        try await harness.signIn()
+        _ = try await harness.radio.addStation(slug: "alt1021rva")
+        harness.music.addToCatalog("Tribute", "\(retry) (Karaoke)")
+        harness.play(artist, title)
+
+        let report = try await harness.radio.run().sync
+
+        #expect(harness.music.searches.count == 2)
+        #expect(harness.music.searches.last == retry)
+        // What the retry finds is matched, judged, and held like any result.
+        #expect(report.ignored == 0)
+        #expect(try await harness.radio.heldSongs().map(\.candidates.count) == [1])
+    }
+
+    /// The retry differs from the first search only when there is something
+    /// to leave out, and a slash or parenthesis can be part of a name.
+    @Test func aSearchWithNothingToLeaveOutIsNotRepeated() async throws {
+        let harness = try Harness()
+        try await harness.signIn()
+        _ = try await harness.radio.addStation(slug: "alt1021rva")
+        harness.play("Andrew Bird", "Sisyphus", minutesAgo: 2)
+        harness.play("M(H)Aol", "Male Loneliness Epidemic", minutesAgo: 1)
+        harness.play("Meredith Tucker Smith", "(Trying")
+
+        let report = try await harness.radio.run().sync
+
+        #expect(report.ignored == 3)
+        #expect(harness.music.searches == ["Andrew Bird Sisyphus", "M(H)Aol Male Loneliness Epidemic", "Meredith Tucker Smith (Trying"])
+    }
+
+    /// A song the user sends back stays for them to match by link, and one
+    /// they then ignore stays ignored however often it plays.
+    @Test func undoingAnAutomaticIgnoreLeavesTheSongToTheUser() async throws {
+        let harness = try Harness()
+        try await harness.signIn()
+        _ = try await harness.radio.addStation(slug: "alt1021rva")
+        harness.play("Unknown Local Band", "Demo Tape")
+        _ = try await harness.radio.run()
+        let song = try #require(try await harness.radio.reviewedSongs().first)
+
+        try await harness.radio.undo(songID: song.id)
+        harness.clock.advance(hours: 1)
+        harness.play("Unknown Local Band", "Demo Tape")
+        _ = try await harness.radio.run()
+        #expect(try await harness.radio.heldSongs().map(\.id) == [song.id])
+
+        try await harness.radio.ignore(songID: song.id)
+        harness.music.addToCatalog("Unknown Local Band", "Demo Tape")
+        harness.clock.advance(hours: 1)
+        harness.play("Unknown Local Band", "Demo Tape")
+        _ = try await harness.radio.run()
+        #expect(try await harness.radio.reviewedSongs().map(\.decision) == [.ignored])
         #expect(harness.music.playlists().isEmpty)
     }
 

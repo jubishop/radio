@@ -22,7 +22,7 @@ import Testing
         _ = try await harness.radio.addStation(slug: "alt1021rva")
         harness.music.addToCatalog("Rise Against", "Savior")
         harness.play("Rise Against", "Savior", minutesAgo: 4)
-        harness.play("Tom & Jerry <Band>", "Unmatched Song")
+        harness.playHeld("Tom & Jerry <Band>", "Unmatched Song")
         _ = try await harness.radio.run()
 
         let page = text(await Dashboard(radio: harness.radio).handle(request("GET", "/")))
@@ -158,17 +158,14 @@ import Testing
         let harness = try Harness()
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
-        let song = harness.music.addToCatalog("Nirvana", "Come As You Are")
+        harness.music.addToCatalog("Nirvana", "Come As You Are")
         harness.play("Nirvana", "Come As You Are", minutesAgo: 3)
         // Radio keeps a title's featured credit in its song keys, so it logs
         // this as another song.
         harness.play("Nirvana", "Come As You Are Ft. Dave Grohl", minutesAgo: 2)
-        harness.play("Unknown Band", "Demo", minutesAgo: 1)
+        harness.playHeld("Unknown Band", "Demo", minutesAgo: 1)
         _ = try await harness.radio.run()
-        let held = try await harness.radio.heldSongs()
-        let credited = try #require(held.first { $0.title == "Come As You Are Ft. Dave Grohl" })
-        let unknown = try #require(held.first { $0.artist == "Unknown Band" })
-        _ = try await harness.radio.match(songID: credited.id, choice: .link(song.url))
+        let unknown = try #require(try await harness.radio.heldSongs().first { $0.artist == "Unknown Band" })
         try await harness.radio.ignore(songID: unknown.id)
         let dashboard = Dashboard(radio: harness.radio)
 
@@ -332,7 +329,7 @@ import Testing
         _ = try await harness.radio.addStation(slug: "alt1021rva")
         harness.music.addToCatalog("Nirvana", "Come As You Are (Live)")
         harness.play("Nirvana", "Come As You Are")
-        harness.play("Unknown Band", "Demo", minutesAgo: 2)
+        harness.playHeld("Unknown Band", "Demo", minutesAgo: 2)
         _ = try await harness.radio.run()
         let dashboard = Dashboard(radio: harness.radio)
         let held = try await harness.radio.heldSongs()
@@ -368,8 +365,8 @@ import Testing
         harness.play("Missy Elliot", "GET UR FREAK ON", minutesAgo: 4)
         harness.play("Nirvana", "Lake Of Fire", minutesAgo: 3)
         harness.play("Pearl Jam", "Last Kiss", minutesAgo: 2)
-        harness.play("Unknown Band", "Demo", minutesAgo: 1)
-        harness.play("Another Band", "Tape")
+        harness.playHeld("Unknown Band", "Demo", minutesAgo: 1)
+        harness.playHeld("Another Band", "Tape")
         _ = try await harness.radio.run()
         let held = try await harness.radio.heldSongs()
         let pearlJam = try #require(held.first { $0.artist == "Pearl Jam" })
@@ -396,6 +393,27 @@ import Testing
         #expect(undone.status == 303)
         #expect(undone.headers["Location"]?.hasPrefix("/review?message=") == true)
         #expect(try await harness.radio.heldSongs().contains { $0.id == missy.id })
+    }
+
+    /// Radio's own ignores ask for nothing, but the user can undo them.
+    @Test func theReviewPageListsSongsRadioIgnoredOnlyUnderReviewed() async throws {
+        let harness = try Harness()
+        try await harness.signIn()
+        _ = try await harness.radio.addStation(slug: "alt1021rva")
+        harness.play("Unknown Band", "Demo")
+        _ = try await harness.radio.run()
+        let dashboard = Dashboard(radio: harness.radio)
+
+        let home = text(await dashboard.handle(request("GET", "/")))
+        let review = text(await dashboard.handle(request("GET", "/review")))
+
+        #expect(home.contains("No songs to review"))
+        #expect(home.contains(#"<span class="badge">ignored</span>"#))
+        #expect(review.contains("Nothing to review."))
+        let song = try #require(try await harness.radio.reviewedSongs().first)
+        #expect(review.contains("Unknown Band – Demo"))
+        #expect(review.contains("Ignored by Radio"))
+        #expect(review.contains("action=\"/review/\(song.id)/undo\""))
     }
 
     /// Tailscale encrypts its traffic and admits only the user's devices, so
@@ -509,7 +527,7 @@ import Testing
         let harness = try Harness()
         try await harness.signIn()
         _ = try await harness.radio.addStation(slug: "alt1021rva")
-        harness.play("Unknown Band", "Demo")
+        harness.playHeld("Unknown Band", "Demo")
         _ = try await harness.radio.run()
         let song = try #require(try await harness.radio.heldSongs().first)
         let dashboard = Dashboard(radio: harness.radio)

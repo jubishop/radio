@@ -31,6 +31,8 @@ public struct SyncReport: Sendable {
     /// Held songs Jev was fairly sure of, added without review.
     public var jevMatched = 0
     public var held = 0
+    /// Songs ignored because Apple Music had nothing for them.
+    public var ignored = 0
     /// Changes by playlist name.
     public var playlists: [String: PlaylistChanges] = [:]
     /// Songs whose earlier automatic match the current rules reject, removed
@@ -373,8 +375,11 @@ public actor Radio {
                 }
             }
             for song in try store.songs(status: .pending) {
-                let results = try await client.searchSongs(SongIdentity.searchTerm(artist: song.artist, title: song.title))
-                if let match = chooseMatch(artist: song.artist, title: song.title, candidates: results) {
+                let results = try await search(for: song, client: client)
+                if results.isEmpty {
+                    try store.markIgnored(songID: song.id, by: "auto", at: now())
+                    report.ignored += 1
+                } else if let match = chooseMatch(artist: song.artist, title: song.title, candidates: results) {
                     try store.markMatched(songID: song.id, catalog: match, by: "auto", at: now())
                     report.matched += 1
                 } else {
@@ -399,6 +404,16 @@ public actor Radio {
         report.renamed = music.renamed
         try finish(music)
         return report
+    }
+
+    /// Apple Music's songs for a played song. A search that finds nothing is
+    /// tried once more with the lead artist alone, since the station may
+    /// credit the song differently.
+    private func search(for song: Song, client: AppleMusicClient) async throws -> [CatalogSong] {
+        let term = SongIdentity.searchTerm(artist: song.artist, title: song.title)
+        let results = try await client.searchSongs(term)
+        let broader = SongIdentity.leadSearchTerm(artist: song.artist, title: song.title)
+        return results.isEmpty && broader != term ? try await client.searchSongs(broader) : results
     }
 
     /// Asks Jev about each held song it hasn't judged, offering one copy of
@@ -637,8 +652,8 @@ public actor Radio {
         return catalog
     }
 
-    /// Songs Jev or the user matched, and songs the user ignored, most
-    /// recently decided first.
+    /// Songs Jev or the user matched, and songs the user or Radio ignored,
+    /// most recently decided first.
     public func reviewedSongs() throws -> [ReviewedSong] {
         try store.reviewedSongs()
     }
@@ -657,7 +672,7 @@ public actor Radio {
         guard let song = try store.song(id: songID), song.status == .unmatched else {
             throw RadioError("Song \(songID) isn't waiting for review")
         }
-        try store.markIgnored(songID: songID, at: now())
+        try store.markIgnored(songID: songID, by: "manual", at: now())
     }
 
     // MARK: Reporting

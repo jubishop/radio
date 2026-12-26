@@ -284,12 +284,13 @@ enum Pages {
     }
 
     /// Songs that need the user come first, then every decision Jev or the
-    /// user made, newest first, each with an undo.
+    /// user made and each song Radio ignored, newest first, with an undo.
     /// The user asked for this order on 2026-10-15.
     static func review(_ songs: [HeldSong], reviewed: [ReviewedSong], message: String?) -> String {
         var body = "<header><p><a href=\"/\">← Radio</a></p><h1>Review</h1>"
         body += "<p class=\"meta\">First come songs that didn't match Apple Music closely enough to add on their own. "
-            + "Below them is every pick Jev or you made, newest first. Undo sends a song back up here, "
+            + "Below them is every pick Jev or you made, and each song Radio ignored because Apple Music had nothing for it, "
+            + "newest first. Undo sends a song back up here, "
             + "and a matched song leaves the playlists on the next sync.</p></header>"
         if let message {
             body += "<p class=\"notice\">\(escape(message))</p>"
@@ -385,6 +386,7 @@ enum Pages {
         case .jev(let value, let model): "<span class=\"by jev\">Matched by Jev</span> · \(score(value)) · \(escape(model))"
         case .manual: "<span class=\"by you\">Matched by you</span>"
         case .ignored: "<span class=\"by\">Ignored by you</span>"
+        case .notFound: "<span class=\"by\">Ignored by Radio</span> · not found in Apple Music"
         }
         let pick = song.catalog.map { " → " + link($0.url, "\($0.artistName) – \($0.name)") } ?? ""
         return """
