@@ -37,10 +37,10 @@ take precedence over this block and the foundation pages wherever they differ.
   [development workflow](docs/development-workflow.md).
 - Deliver each finished change without asking, production code included:
   once its checks pass, commit it straight to `main`, not through a pull
-  request, and run `bin/deploy` whenever the
-  [development workflow](docs/development-workflow.md#deployment) calls for
-  it. CI can't run the macOS-only `bin/check-application`, so production code
-  always needs a local `bin/check --full`.
+  request. Pushing deploys it, so rehearse a schema change first, as the
+  [development workflow](docs/development-workflow.md#deployment) says. CI
+  can't run the macOS-only `bin/check-application`, so production code always
+  needs a local `bin/check --full`.
 - Run the CLI from a checkout with `RADIO_HOME` set to a scratch directory and
   `RADIO_ENV_FILE=/dev/null`, so it never touches the live database or sends
   alerts.

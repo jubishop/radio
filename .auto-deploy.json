@@ -1,0 +1,6 @@
+{
+  "paths": ["Package.swift", "Sources", "bin/deploy"],
+  "command": ["bin/deploy"],
+  "checkout": "primary",
+  "minutes": 60
+}

@@ -58,22 +58,25 @@ Follow the
 
 ## Deployment
 
-Radio runs on the primary Mac, `jubi.local`. Deploy by running `bin/deploy`
-there from an up-to-date `main` checkout. It builds a release binary, installs
-it as `~/.local/bin/radio`, and reloads both LaunchAgents.
-[Operations](operations.md) covers first-time setup and day-to-day use.
+Radio runs on the primary Mac, `jubi.local`, which deploys `main` by itself
+(the owner's decision, 2026-12-26). Within minutes of a push that changes a
+path in [`.auto-deploy.json`](../.auto-deploy.json), which are `Package.swift`,
+`Sources/`, and `bin/deploy`, the owner's `~/bin/auto-deploy` fast-forwards the
+primary checkout, once that is clean and on `main`, and runs `bin/deploy`
+there. That builds a release binary, installs it as `~/.local/bin/radio`, and
+reloads both LaunchAgents. [Operations](operations.md) covers first-time setup
+and day-to-day use.
 
-Pushing never deploys. Changes to Markdown, tests, or CI need no
-`bin/deploy`. Run it after any change to `Package.swift`, `Sources/`, or
-`bin/deploy`. When unsure, run it, since it's safe to repeat. Following the
-[deployment policy](foundation/engineering-policy.md#deployment-decisions),
-note when an install is skipped and which commit was last installed.
+Deploy a change you just pushed without waiting with `~/bin/auto-deploy radio`.
+After three failures it alerts and gives up on that commit, until `--force` or
+the next change. No commit needs a skip. Follow the
+[deployment policy](foundation/engineering-policy.md#deployment-decisions).
 
-Before deploying a schema change, rehearse it on a copy of the live database.
+Before pushing a schema change, rehearse it on a copy of the live database.
 Copy `radio.sqlite` with SQLite's `.backup` command into an empty scratch
 directory, then run a command from the new checkout, such as
 `RADIO_HOME=<scratch> RADIO_ENV_FILE=/dev/null swift run radio status`, so the
-copy is migrated. Check the result against the live data before deploying.
+copy is migrated. Check the result against the live data before pushing.
 The schema 3 and 4 migrations were rehearsed this way on 2026-10-13,
 schema 7 on 2026-10-15, and schemas 8 and 9 the same day.
 
